@@ -1,4 +1,4 @@
-#include "seqwin/filter_internals.hpp"
+#include "seqwin/query_internals.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "seqwin/filter.hpp"
+#include "seqwin/query.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/logging.hpp"
 #include "utils/thread_pool.hpp"
@@ -109,7 +109,7 @@ GraphTopology prune_graph(
     double edge_weight_th,
     double tar_weight,
     std::optional<std::size_t> n_tar_th,
-    RetainedGraph& retained,
+    QueryResults& results,
     ThreadPool& pool
 ) {
     // One endpoint occurrence of a retained edge
@@ -124,7 +124,7 @@ GraphTopology prune_graph(
 
     // Scan the prefix of edges (sorted by weight)
     // Keep edges with sufficient weight and target prevalence
-    retained.edges.clear();
+    results.edges.clear();
     const std::size_t th = edge_weight_th;
     // Store each retained edge as two endpoint records
     std::vector<Endpoint> endpoints;
@@ -138,8 +138,8 @@ GraphTopology prune_graph(
                 throw std::invalid_argument("Edge endpoint does not correspond to a node");
             }
             if (n_tar_at(edge.first) > th || n_tar_at(edge.second) > th) {
-                const auto n_retained = retained.edges.size();
-                retained.edges.push_back(edge);
+                const auto n_retained = results.edges.size();
+                results.edges.push_back(edge);
                 endpoints.push_back({edge.first, n_retained * 2});
                 endpoints.push_back({edge.second, n_retained * 2 + 1});
             }
@@ -167,12 +167,12 @@ GraphTopology prune_graph(
         neighbors[i] = node_indices[endpoints[i].idx ^ 1];
     });
 
-    // Populate RetainedGraph::nodes and calculate n_tar_th
+    // Populate QueryResults::nodes and calculate n_tar_th
     std::size_t sum_n_tar = 0;
     double sum_presence = 0.0;
-    retained.nodes = NoInitArray<RetainedNode>(offsets.size() - 1);
+    results.nodes = NoInitArray<RetainedNode>(offsets.size() - 1);
     target_prevalences.with([&](const auto& n_tar_at) {
-        for (std::size_t i = 0; i < retained.nodes.size(); ++i) {
+        for (std::size_t i = 0; i < results.nodes.size(); ++i) {
             const auto node_idx = endpoints[offsets[i]].node;
             const std::size_t n_tar = n_tar_at(node_idx);
             const auto prevalence = prevalences[node_idx];
@@ -183,7 +183,7 @@ GraphTopology prune_graph(
             if (n_neg > total_neg) {
                 throw std::invalid_argument("Retained node n_neg exceeds total_neg");
             }
-            retained.nodes[i] = RetainedNode{
+            results.nodes[i] = RetainedNode{
                 node_idx,
                 static_cast<std::uint32_t>(n_tar),
                 static_cast<std::uint32_t>(n_neg)
@@ -196,14 +196,14 @@ GraphTopology prune_graph(
     });
 
     if (n_tar_th) {
-        retained.n_tar_th = *n_tar_th;
+        results.n_tar_th = *n_tar_th;
     } else if (sum_n_tar == 0) {
-        retained.n_tar_th = 0;
+        results.n_tar_th = 0;
     } else {
         const double mean_presence = sum_presence / sum_n_tar;
         const double total = total_tar;
         const double threshold = (1.0 - tar_weight) * mean_presence + tar_weight * total;
-        retained.n_tar_th = static_cast<std::size_t>(
+        results.n_tar_th = static_cast<std::size_t>(
             std::clamp(std::ceil(threshold), 0.0, total)
         );
     }
@@ -222,7 +222,7 @@ void grow_subgraphs(
     std::int64_t n_neg_th,
     std::size_t min_nodes,
     std::optional<std::size_t> max_nodes,
-    RetainedGraph& retained
+    QueryResults& results
 ) {
     struct FrontierNode {
         double max_score;
@@ -323,7 +323,7 @@ void grow_subgraphs(
                 seen[node] = used;
                 node = nodes[node].idx;
             }
-            retained.subgraphs.push_back(std::move(subgraph));
+            results.subgraphs.push_back(std::move(subgraph));
         }
     }
     log_python(" - Found " + std::to_string(n_seeds) + " eligible seed nodes");

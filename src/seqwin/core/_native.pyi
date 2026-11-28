@@ -197,8 +197,11 @@ class Graph:
         """
         ...
 
-class RetainedGraph:
-    """Retained graph nodes and edges, generated subgraphs, and filtering thresholds.
+class QueryResults:
+    """Results of querying the minimizer graph for a target group.
+
+    Includes retained nodes and edges, generated subgraphs, extracted signatures,
+    assembly group sizes, and query thresholds.
 
     Retained nodes and edges follow their original order.
     """
@@ -217,6 +220,10 @@ class RetainedGraph:
     @property
     def subgraphs(self) -> list[list[int]]:
         """Subgraphs represented by node indices of the original graph."""
+        ...
+    @property
+    def signatures(self) -> tuple[Signature, ...]:
+        """Valid signatures extracted from the subgraphs, in subgraph order."""
         ...
     @property
     def total_tar(self) -> int:
@@ -306,7 +313,7 @@ def read_fasta(path: str | Path) -> list[FastaRecord]:
     """Read records from a plain-text or gzip-compressed FASTA file."""
     ...
 
-def _filter_native(
+def _query_native(
     graph: Graph,
     assembly_paths: Sequence[str | Path] | AssemblyPaths,
     is_targets: NDArray[np.bool_],
@@ -325,9 +332,5 @@ def _filter_native(
     n_cpu: int = 1,
     fasta_path: str | None = None,
     csv_path: str | None = None,
-) -> tuple[
-    RetainedGraph,
-    list[Signature],
-]:
-    """Filter the minimizer graph and extract signatures from subgraphs."""
+) -> QueryResults:
     ...

@@ -23,8 +23,8 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-from .core import Graph, RetainedGraph, Signature
-from .core._native import _filter_native
+from .core import Graph, QueryResults, Signature
+from .core._native import _query_native
 from .assemblies import Assemblies, get_assemblies
 from .evaluation import SignatureMetrics, eval_signatures_seqwin
 from .utils import print_time_delta, overwrite_warning, overwrite_error, mkdir, file_to_write
@@ -32,7 +32,7 @@ from .config import Config, RunState, config_logger, HAS_BLAST, WORKINGDIR
 
 
 def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
-    """Build the raw (unscored) minimizer graph.
+    """Build the minimizer graph.
     """
     logger.info(f'Building minimizer graph from {len(assemblies)} assemblies...')
     if config.low_memory:
@@ -55,12 +55,12 @@ def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
     return graph
 
 
-def _filter_graph(
+def _query_graph(
     graph: Graph, assemblies: Assemblies, config: Config, state: RunState
-) -> tuple[RetainedGraph, list[Signature]]:
-    """Filter the minimizer graph and extract signatures from subgraphs.
+) -> QueryResults:
+    """Query the minimizer graph for target-specific signatures.
     """
-    logger.info('Filtering minimizer graph...')
+    logger.info('Querying minimizer graph...')
     tik = time()
 
     fasta_path = state.working_dir / WORKINGDIR.signatures_fasta
@@ -68,7 +68,7 @@ def _filter_graph(
     file_to_write(fasta_path, config.overwrite)
     file_to_write(csv_path, config.overwrite)
 
-    retained, signatures = _filter_native(
+    results = _query_native(
         graph=graph,
         assembly_paths=assemblies.paths,
         is_targets=assemblies.is_targets,
@@ -90,7 +90,7 @@ def _filter_graph(
     )
 
     print_time_delta(time() - tik)
-    return retained, signatures
+    return results
 
 
 class Seqwin(object):
@@ -100,18 +100,17 @@ class Seqwin(object):
         config (Config): See `Config` in `config.py`.
         state (RunState): See `RunState` in `config.py`.
         assemblies (Assemblies): See `Assemblies` in `assemblies.py`.
-        retained (RetainedGraph | None): Retained minimizer graph.
-        signatures (tuple[Signature] | None): Extracted signatures.
-        metrics (tuple[SignatureMetrics] | None): Evaluation metrics parallel to `signatures`.
+        results (QueryResults | None): Results of the minimizer graph query.
+        signatures (tuple[Signature, ...] | None): Candidate signatures.
+        metrics (tuple[SignatureMetrics, ...] | None): Evaluation metrics parallel to `signatures`.
     """
     __module__ = 'seqwin'
 
-    __slots__ = ('config', 'state', 'assemblies', 'retained', 'signatures', 'metrics')
+    __slots__ = ('config', 'state', 'assemblies', 'results', 'metrics')
     config: Config
     state: RunState
     assemblies: Assemblies
-    retained: RetainedGraph | None
-    signatures: tuple[Signature, ...] | None
+    results: QueryResults | None
     metrics: tuple[SignatureMetrics, ...] | None
 
     def __init__(self, config: Config) -> None:
@@ -164,12 +163,17 @@ class Seqwin(object):
         self.config = config
         self.state = RunState(working_dir=working_dir)
         self.assemblies = get_assemblies(config, self.state)
-        self.retained = None
-        self.signatures = None
+        self.results = None
         self.metrics = None
 
+    @property
+    def signatures(self) -> tuple[Signature, ...] | None:
+        """Candidate signatures.
+        """
+        return self.results.signatures if self.results is not None else None
+
     def run(self) -> None:
-        """Build and filter the minimizer graph, then extract candidate signatures.
+        """Build the minimizer graph and query it for candidate signatures.
         """
         config = self.config
         state = self.state
@@ -186,9 +190,7 @@ class Seqwin(object):
             graph.save(graph_path)
             logger.info(f'Raw minimizer graph saved as {graph_path}')
 
-        retained, signatures = _filter_graph(graph, assemblies, config, state)
-        self.retained = retained
-        self.signatures = tuple(signatures)
+        self.results = _query_graph(graph, assemblies, config, state)
 
         if config.run_blast and HAS_BLAST:
             logger.info('Evaluating signatures with BLAST...')
@@ -202,8 +204,8 @@ class Seqwin(object):
                 working_dir / WORKINGDIR.signatures_fasta,
                 working_dir / WORKINGDIR.signatures_csv,
                 blastdb,
-                retained.total_tar,
-                retained.total_neg,
+                self.results.total_tar,
+                self.results.total_neg,
                 config.n_cpu,
             )
             self.metrics = tuple(metrics)

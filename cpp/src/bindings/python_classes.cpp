@@ -14,7 +14,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
-#include "seqwin/filter.hpp"
+#include "seqwin/query.hpp"
 
 namespace py = pybind11;
 
@@ -76,7 +76,7 @@ Container bytes_to_array(const py::bytes& value, const char* name) {
     }
     if (size % sizeof(T) != 0) {
         throw std::runtime_error(
-            std::string("Invalid RetainedGraph pickle: ") + name +
+            std::string("Invalid QueryResults pickle: ") + name +
             " byte length is not a multiple of the record size"
         );
     }
@@ -92,54 +92,66 @@ Container bytes_to_array(const py::bytes& value, const char* name) {
 void bind_python_classes(py::module_& module) {
     bind_python_graph(module);
 
-    py::class_<RetainedGraph>(module, "RetainedGraph")
+    py::class_<QueryResults>(module, "QueryResults")
         .def_property_readonly("nodes", [](py::object self) {
-            const auto& retained = self.cast<const RetainedGraph&>();
-            return to_numpy(retained.nodes, self);
+            const auto& results = self.cast<const QueryResults&>();
+            return to_numpy(results.nodes, self);
         })
         .def_property_readonly("edges", [](py::object self) {
-            const auto& retained = self.cast<const RetainedGraph&>();
-            return to_numpy(retained.edges, self);
+            const auto& results = self.cast<const QueryResults&>();
+            return to_numpy(results.edges, self);
         })
-        .def_readonly("subgraphs", &RetainedGraph::subgraphs)
-        .def_readonly("total_tar", &RetainedGraph::total_tar)
-        .def_readonly("total_neg", &RetainedGraph::total_neg)
-        .def_readonly("edge_weight_th", &RetainedGraph::edge_weight_th)
-        .def_readonly("n_tar_th", &RetainedGraph::n_tar_th)
-        .def_readonly("n_neg_th", &RetainedGraph::n_neg_th)
-        .def_readonly("min_nodes", &RetainedGraph::min_nodes)
-        .def_readonly("max_nodes", &RetainedGraph::max_nodes)
+        .def_readonly("subgraphs", &QueryResults::subgraphs)
+        .def_property_readonly("signatures", [](py::object self) {
+            const auto& results = self.cast<const QueryResults&>();
+            py::tuple signatures(results.signatures.size());
+            for (std::size_t i = 0; i < results.signatures.size(); ++i) {
+                signatures[i] = py::cast(
+                    &results.signatures[i], py::return_value_policy::reference_internal, self
+                );
+            }
+            return signatures;
+        })
+        .def_readonly("total_tar", &QueryResults::total_tar)
+        .def_readonly("total_neg", &QueryResults::total_neg)
+        .def_readonly("edge_weight_th", &QueryResults::edge_weight_th)
+        .def_readonly("n_tar_th", &QueryResults::n_tar_th)
+        .def_readonly("n_neg_th", &QueryResults::n_neg_th)
+        .def_readonly("min_nodes", &QueryResults::min_nodes)
+        .def_readonly("max_nodes", &QueryResults::max_nodes)
         .def(py::pickle(
-            [](const RetainedGraph& value) {
+            [](const QueryResults& value) {
                 return py::make_tuple(
                     pickle_version,
                     array_to_bytes(value.nodes),
                     array_to_bytes(value.edges),
                     value.subgraphs,
+                    value.signatures,
                     value.total_tar,
                     value.total_neg,
+                    value.edge_weight_th,
                     value.n_tar_th,
                     value.n_neg_th,
-                    value.edge_weight_th,
                     value.min_nodes,
                     value.max_nodes
                 );
             },
             [](const py::tuple& state) {
-                if (state.size() != 11 || state[0].cast<int>() != pickle_version) {
-                    throw std::runtime_error("Invalid RetainedGraph pickle state or version");
+                if (state.size() != 12 || state[0].cast<int>() != pickle_version) {
+                    throw std::runtime_error("Invalid QueryResults pickle state or version");
                 }
-                return RetainedGraph{
+                return QueryResults{
                     bytes_to_array<NoInitArray<RetainedNode>>(state[1].cast<py::bytes>(), "nodes"),
                     bytes_to_array<std::vector<Edge>>(state[2].cast<py::bytes>(), "edges"),
                     state[3].cast<std::vector<Subgraph>>(),
-                    state[4].cast<std::size_t>(),
+                    state[4].cast<std::vector<Signature>>(),
                     state[5].cast<std::size_t>(),
-                    state[8].cast<double>(),
                     state[6].cast<std::size_t>(),
-                    state[7].cast<std::size_t>(),
+                    state[7].cast<double>(),
+                    state[8].cast<std::size_t>(),
                     state[9].cast<std::size_t>(),
-                    state[10].cast<std::optional<std::size_t>>()
+                    state[10].cast<std::size_t>(),
+                    state[11].cast<std::optional<std::size_t>>()
                 };
             }
         ))

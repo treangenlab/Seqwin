@@ -10,7 +10,7 @@
 #include <pybind11/stl.h>
 
 #include "bindings/python_classes.hpp"
-#include "seqwin/filter.hpp"
+#include "seqwin/query.hpp"
 #include "seqwin/graph.hpp"
 #include "utils/fasta_reader.hpp"
 
@@ -98,19 +98,14 @@ PYBIND11_MODULE(_native, m) {
     m.def("read_fasta",
         [](const py::object& path) {
             const auto assembly_path = normalize_path(path);
-
-            std::vector<seqwin::internal::FastaRecord> records;
-            {
-                py::gil_scoped_release release;
-                records = seqwin::internal::read_fasta(assembly_path);
-            }
-            return records;
+            py::gil_scoped_release release;
+            return seqwin::internal::read_fasta(assembly_path);
         },
         py::arg("path")
     );
     m.attr("read_fasta").attr("__module__") = public_module;
 
-    m.def("_filter_native",
+    m.def("_query_native",
         [](const GraphPython& graph,
            py::object assembly_paths,
            NumpyArray<bool> is_targets,
@@ -140,7 +135,7 @@ PYBIND11_MODULE(_native, m) {
             validate_numpy<bool>(is_targets, "is_targets");
             const auto is_targets_view = view_numpy<bool>(is_targets);
 
-            seqwin::FilterConfig config{
+            seqwin::QueryConfig config{
                 kmerlen,
                 windowsize,
                 tar_weight,
@@ -158,17 +153,13 @@ PYBIND11_MODULE(_native, m) {
                 csv_path
             };
 
-            std::pair<seqwin::RetainedGraph, std::vector<seqwin::Signature>> out;
-            {
-                py::gil_scoped_release release;
-                out = seqwin::filter(
-                    graph_view,
-                    paths,
-                    is_targets_view,
-                    config
-                );
-            }
-            return py::make_tuple(std::move(out.first), std::move(out.second));
+            py::gil_scoped_release release;
+            return seqwin::query(
+                graph_view,
+                paths,
+                is_targets_view,
+                config
+            );
         },
         py::arg("graph"),
         py::arg("assembly_paths"),

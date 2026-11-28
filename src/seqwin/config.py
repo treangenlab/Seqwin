@@ -115,7 +115,7 @@ class Config(BaseModel):
     run_blast: bool = False
     blast_neg_only: bool = False # NOTE: need to fix when this is turned on
 
-    # Graph filtering options (not included in CLI)
+    # Graph query options (not included in CLI)
     edge_weight_th_mul: float = Field(default=0.3, ge=0, le=1)
     n_tar_th: int | None = Field(default=None, ge=0, strict=True)
     n_neg_th: int | None = Field(default=None, ge=0, strict=True)

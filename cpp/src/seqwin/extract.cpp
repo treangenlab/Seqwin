@@ -1,4 +1,4 @@
-#include "seqwin/filter_internals.hpp"
+#include "seqwin/query_internals.hpp"
 
 #include <algorithm>
 #include <cctype>

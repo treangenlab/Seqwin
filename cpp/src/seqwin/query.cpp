@@ -1,4 +1,4 @@
-#include "seqwin/filter.hpp"
+#include "seqwin/query.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,22 +6,21 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include "seqwin/filter_internals.hpp"
+#include "seqwin/query_internals.hpp"
 #include "utils/logging.hpp"
 
 namespace seqwin {
 namespace {
 
 /**
- * @brief Calculate filtering thresholds from `config` and store them in `retained`.
+ * @brief Calculate query thresholds from `config` and store them in `results`.
  */
 void calculate_thresholds(
     std::size_t total_tar,
-    const FilterConfig& config,
-    RetainedGraph& retained
+    const QueryConfig& config,
+    QueryResults& results
 ) {
     // Calculate edge weight threshold
     const double edge_weight_th = config.edge_weight_th_mul * total_tar;
@@ -49,9 +48,9 @@ void calculate_thresholds(
         );
     }
 
-    retained.edge_weight_th = edge_weight_th;
-    retained.min_nodes = min_nodes;
-    retained.max_nodes = max_nodes;
+    results.edge_weight_th = edge_weight_th;
+    results.min_nodes = min_nodes;
+    results.max_nodes = max_nodes;
 }
 
 /**
@@ -88,11 +87,11 @@ std::size_t get_n_neg_th(
 
 } // namespace
 
-std::pair<RetainedGraph, std::vector<Signature>> filter(
+QueryResults query(
     const GraphView& graph,
     const std::vector<std::string>& assembly_paths,
     ArrayView<bool> is_targets,
-    const FilterConfig& config
+    const QueryConfig& config
 ) {
     const std::size_t n_assemblies = graph.node_offsets.size() - 1;
     if (assembly_paths.size() != n_assemblies) {
@@ -123,26 +122,26 @@ std::pair<RetainedGraph, std::vector<Signature>> filter(
         throw std::invalid_argument("Both fasta_path and csv_path are required for signature output");
     }
 
-    RetainedGraph retained;
-    retained.total_tar = std::count(is_targets.begin(), is_targets.end(), true);
-    retained.total_neg = is_targets.size() - retained.total_tar;
-    if (retained.total_tar == 0) {
+    QueryResults results;
+    results.total_tar = std::count(is_targets.begin(), is_targets.end(), true);
+    results.total_neg = is_targets.size() - results.total_tar;
+    if (results.total_tar == 0) {
         throw std::invalid_argument("is_targets must contain at least one target assembly");
     }
-    if (retained.total_neg == 0) {
+    if (results.total_neg == 0) {
         throw std::invalid_argument("is_targets must contain at least one non-target assembly");
     }
-    if (config.n_tar_th && *config.n_tar_th > retained.total_tar) {
+    if (config.n_tar_th && *config.n_tar_th > results.total_tar) {
         throw std::invalid_argument("n_tar_th exceeds the number of target assemblies");
     }
-    if (config.n_neg_th && *config.n_neg_th > retained.total_neg) {
+    if (config.n_neg_th && *config.n_neg_th > results.total_neg) {
         throw std::invalid_argument("n_neg_th exceeds the number of non-target assemblies");
     }
 
     calculate_thresholds(
-        retained.total_tar,
+        results.total_tar,
         config,
-        retained
+        results
     );
     internal::ThreadPool pool(config.n_cpu);
 
@@ -152,75 +151,75 @@ std::pair<RetainedGraph, std::vector<Signature>> filter(
         graph.assembly_nodes,
         graph.node_offsets,
         is_targets,
-        retained.total_tar,
-        retained.total_neg,
+        results.total_tar,
+        results.total_neg,
         pool
     );
 
-    internal::log_python(" - Filtering graph and determining prevalence thresholds...");
+    internal::log_python(" - Pruning graph and determining prevalence thresholds...");
     auto graph_topology = internal::prune_graph(
         graph.edges,
         graph.nodes.prevalences,
         target_prevalences,
-        retained.total_tar,
-        retained.total_neg,
-        retained.edge_weight_th,
+        results.total_tar,
+        results.total_neg,
+        results.edge_weight_th,
         config.tar_weight,
         config.n_tar_th,
-        retained,
+        results,
         pool
     );
     target_prevalences.reset();
-    retained.n_neg_th = get_n_neg_th(
-        retained.nodes,
-        retained.n_tar_th,
+    results.n_neg_th = get_n_neg_th(
+        results.nodes,
+        results.n_tar_th,
         config.neg_rank,
         config.n_neg_th
     );
     internal::log_python(
-        " - Removed " + std::to_string(graph.edges.size() - retained.edges.size()) +
+        " - Removed " + std::to_string(graph.edges.size() - results.edges.size()) +
         " edges failing weight/target prevalence thresholds, " +
-        std::to_string(retained.edges.size()) + " edges left"
+        std::to_string(results.edges.size()) + " edges left"
     );
     internal::log_python(
-        " - Removed " + std::to_string(graph.nodes.prevalences.size() - retained.nodes.size()) +
-        " isolated nodes, " + std::to_string(retained.nodes.size()) + " nodes left"
+        " - Removed " + std::to_string(graph.nodes.prevalences.size() - results.nodes.size()) +
+        " isolated nodes, " + std::to_string(results.nodes.size()) + " nodes left"
     );
     internal::log_python(
-        " - Target prevalence threshold: " + std::to_string(retained.n_tar_th) +
+        " - Target prevalence threshold: " + std::to_string(results.n_tar_th) +
         (config.n_tar_th.has_value() ? " (user-specified)" : " (estimated)")
     );
     internal::log_python(
-        " - Non-target prevalence threshold: " + std::to_string(retained.n_neg_th) +
+        " - Non-target prevalence threshold: " + std::to_string(results.n_neg_th) +
         (config.n_neg_th.has_value() ? " (user-specified)" : " (estimated)")
     );
 
     internal::log_python(" - Growing subgraphs...");
     internal::grow_subgraphs(
         graph_topology,
-        retained.nodes,
-        retained.total_tar,
-        retained.n_tar_th,
-        retained.n_neg_th,
-        retained.min_nodes,
-        retained.max_nodes,
-        retained
+        results.nodes,
+        results.total_tar,
+        results.n_tar_th,
+        results.n_neg_th,
+        results.min_nodes,
+        results.max_nodes,
+        results
     );
     graph_topology.reset();
-    if (retained.subgraphs.empty()) {
+    if (results.subgraphs.empty()) {
         throw std::runtime_error("No subgraphs found. Try relaxing the prevalence thresholds");
     }
-    internal::log_python(" - Found " + std::to_string(retained.subgraphs.size()) + " subgraphs");
+    internal::log_python(" - Found " + std::to_string(results.subgraphs.size()) + " subgraphs");
 
     internal::log_python(" - Finding a representative for each subgraph...");
-    auto signatures = internal::extract_signatures(
-        retained.subgraphs,
+    results.signatures = internal::extract_signatures(
+        results.subgraphs,
         graph.nodes.kmers,
         graph.nodes.offsets,
         graph.record_offsets,
         assembly_paths,
         is_targets,
-        retained.total_tar,
+        results.total_tar,
         config.kmerlen,
         config.windowsize,
         config.min_len,
@@ -230,7 +229,7 @@ std::pair<RetainedGraph, std::vector<Signature>> filter(
         pool
     );
 
-    return {std::move(retained), std::move(signatures)};
+    return results;
 }
 
 } // namespace seqwin

@@ -8,7 +8,7 @@
 #include <variant>
 #include <vector>
 
-#include "seqwin/filter.hpp"
+#include "seqwin/query.hpp"
 #include "seqwin/graph_view.hpp"
 #include "utils/thread_pool.hpp"
 
@@ -143,7 +143,7 @@ TargetPrevalences calculate_target_prevalences(
 );
 
 /**
- * @brief Filter edges, determine the target prevalence threshold,
+ * @brief Prune edges, determine the target prevalence threshold,
  * and construct CSR adjacency lists.
  *
  * An edge is retained only if its weight and the target prevalence
@@ -152,7 +152,7 @@ TargetPrevalences calculate_target_prevalences(
  * If `n_tar_th` is not provided, interpolate between the mean target
  * presence of retained nodes and `total_tar`, using `tar_weight`.
  *
- * Retained nodes, edges, and the threshold are stored in `retained`.
+ * Retained nodes, edges, and the threshold are stored in `results`.
  */
 GraphTopology prune_graph(
     ArrayView<Edge> edges,
@@ -163,7 +163,7 @@ GraphTopology prune_graph(
     double edge_weight_th,
     double tar_weight,
     std::optional<std::size_t> n_tar_th,
-    RetainedGraph& retained,
+    QueryResults& results,
     ThreadPool& pool
 );
 
@@ -175,7 +175,7 @@ GraphTopology prune_graph(
  *
  * A node is accepted only if it keeps the subgraph's mean prevalences within the limits.
  *
- * Subgraphs satisfying the size limits are stored in `retained`.
+ * Subgraphs satisfying the size limits are stored in `results`.
  */
 void grow_subgraphs(
     const GraphTopology& graph,
@@ -185,7 +185,7 @@ void grow_subgraphs(
     std::int64_t n_neg_th,
     std::size_t min_nodes,
     std::optional<std::size_t> max_nodes,
-    RetainedGraph& retained
+    QueryResults& results
 );
 
 /**
