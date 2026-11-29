@@ -190,6 +190,7 @@ GraphTopology prune_graph(
             };
             if (!n_tar_th) {
                 sum_n_tar += n_tar;
+                // Each of the n_tar presences contributes n_tar to the sum
                 sum_presence += n_tar * n_tar;
             }
         }

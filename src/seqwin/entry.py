@@ -188,7 +188,7 @@ class Seqwin(object):
             graph_path = working_dir / WORKINGDIR.graph
             mkdir(graph_path, overwrite=overwrite, verbose=overwrite)
             graph.save(graph_path)
-            logger.info(f'Raw minimizer graph saved as {graph_path}')
+            logger.info(f'Minimizer graph saved as {graph_path}')
 
         self.results = _query_graph(graph, assemblies, config, state)
 

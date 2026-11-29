@@ -143,14 +143,20 @@ TargetPrevalences calculate_target_prevalences(
 );
 
 /**
- * @brief Prune edges, determine the target prevalence threshold,
- * and construct CSR adjacency lists.
+ * @brief Prune edges, determine the target prevalence threshold, and construct CSR
+ * adjacency lists.
  *
- * An edge is retained only if its weight and the target prevalence
- * of at least one endpoint exceed `edge_weight_th`.
+ * An edge is retained only if its weight and the target prevalence of at least one
+ * endpoint exceed `edge_weight_th`.
  *
- * If `n_tar_th` is not provided, interpolate between the mean target
- * presence of retained nodes and `total_tar`, using `tar_weight`.
+ * If `n_tar_th` is not provided, interpolate between the mean target presence of
+ * retained nodes and `total_tar`, using `tar_weight`.
+ *
+ * The mean is taken over k-mer presences in target assemblies rather than unique graph
+ * nodes. A node with target prevalence `n_tar` contributes `n_tar` presences, each with
+ * a value of `n_tar`. Repeated occurrences within an assembly are counted only once.
+ *
+ * See Section 2.4 of the Seqwin publication for the statistical motivation.
  *
  * Retained nodes, edges, and the threshold are stored in `results`.
  */

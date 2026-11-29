@@ -59,7 +59,7 @@ class Config(BaseModel):
         prefix (Path): Parent path where the output directory will be created. Use the current working directory by default. [cwd]
         title (str): Name of the output directory created under `prefix`. ['seqwin-out']
         overwrite (bool): If True, overwrite existing output files. [False]
-        save_graph (bool): Save the raw minimizer graph before extracting signatures. [False]
+        save_graph (bool): Save the minimizer graph before extracting signatures. [False]
         save_pickle (bool): Save the completed Seqwin instance. [True]
 
         kmerlen (int): K-mer length. [21]

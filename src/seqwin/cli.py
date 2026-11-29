@@ -130,7 +130,7 @@ def main(
     ),
     save_graph: bool = typer.Option(
         False, '--save-graph', show_default=False,
-        help='Save the raw minimizer graph before extracting signatures.',
+        help='Save the minimizer graph before extracting signatures.',
         rich_help_panel='Output options'
     ),
     kmerlen: int = typer.Option(

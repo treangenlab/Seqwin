@@ -66,7 +66,12 @@ struct QueryResults {
     std::vector<Edge> edges;
     /** Subgraphs represented by node indices of the original graph. */
     std::vector<Subgraph> subgraphs;
-    /** Valid signatures extracted from the subgraphs, in subgraph order. */
+    /**
+     * Valid signatures extracted from the subgraphs, in subgraph order.
+
+     * Not every subgraph yields a valid signature.
+     * `Signature::subgraph_idx` identifies the corresponding subgraph.
+     */
     std::vector<Signature> signatures;
     /** Number of target assemblies. */
     std::size_t total_tar;

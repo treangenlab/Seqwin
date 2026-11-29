@@ -223,7 +223,11 @@ class QueryResults:
         ...
     @property
     def signatures(self) -> tuple[Signature, ...]:
-        """Valid signatures extracted from the subgraphs, in subgraph order."""
+        """Valid signatures extracted from the subgraphs, in subgraph order.
+
+        Not every subgraph yields a valid signature.
+        `Signature.subgraph_idx` identifies the corresponding subgraph.
+        """
         ...
     @property
     def total_tar(self) -> int:
