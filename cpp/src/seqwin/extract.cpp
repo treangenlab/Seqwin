@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -10,8 +9,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
 
@@ -24,6 +23,18 @@ namespace {
 
 constexpr std::size_t fasta_width = 80;
 
+/**
+ * @brief A contiguous range of target k-mers within one node.
+ */
+struct KmerRange {
+    std::size_t node_idx;
+    const Kmer* begin;
+    const Kmer* end;
+};
+
+/**
+ * @brief A k-mer occurrence in a subgraph.
+ */
 struct SubgraphKmer {
     std::size_t node_idx;
     std::uint32_t record_idx;
@@ -31,23 +42,20 @@ struct SubgraphKmer {
 };
 
 /**
- * @brief A run of consecutive k-mers found in an assembly.
+ * @brief A consecutive k-mer run in the sorted `SubgraphKmer` array.
+ * Used to recover `SubgraphLoc` of the representative.
  *
  * K-mers are consecutive when their positions in the same FASTA
  * record differ by at most the configured maximum gap.
  */
-struct ConsecutiveKmers {
-    /** Location spanned by the k-mer run. */
-    SubgraphLoc location;
-    /** Whether the containing assembly belongs to the target set. */
-    bool is_target;
-    /** Node indices sorted by k-mer position. */
-    std::vector<std::size_t> node_indices;
+struct KmerRun {
+    std::size_t assembly_idx;
+    const SubgraphKmer* begin;
+    std::size_t n_repeats;
 };
 
 struct VectorHash {
-    std::uint64_t operator()(const std::vector<std::size_t>& values) const noexcept
-    {
+    std::uint64_t operator()(const std::vector<std::size_t>& values) const noexcept {
         std::uint64_t hash = UINT64_C(0xcbf29ce484222325);
         for (const auto value : values) {
             hash ^= ankerl::unordered_dense::hash<std::size_t>{}(value);
@@ -58,14 +66,24 @@ struct VectorHash {
 };
 
 /**
- * @brief Count the number of target assemblies containing a canonical k-mer order.
- * The first encountered order wins ties.
+ * @brief Target assembly counts and k-mer runs for a canonical k-mer order.
+ *
+ * The first encountered order wins score ties.
  */
 struct CanonicalCount {
-    std::size_t count = 0;
+    /** Number of target assemblies supporting the forward order. */
     std::size_t forward_count = 0;
+    /** Number of target assemblies supporting the reverse order. */
     std::size_t reverse_count = 0;
-    std::size_t first_seen = 0;
+    /** First k-mer run in the forward orientation. */
+    KmerRun first_forward{};
+    /** First k-mer run in the reverse orientation. */
+    KmerRun first_reverse{};
+
+    /** Number of target assemblies supporting the canonical order. */
+    std::size_t count() const noexcept {
+        return forward_count + reverse_count;
+    }
 };
 
 void write_csv_field(std::ostream& out, std::string_view value) {
@@ -86,7 +104,7 @@ void write_csv_field(std::ostream& out, std::string_view value) {
 /**
  * @brief Extract a signature from one subgraph.
  *
- * Select the longest consecutive k-mer run from each assembly.
+ * Select the longest consecutive k-mer run from each target assembly.
  * Choose the canonical k-mer order that maximizes the product of run size and target prevalence.
  *
  * Return `std::nullopt` if no valid signature is found.
@@ -97,17 +115,19 @@ std::optional<Signature> extract_worker(
     ArrayView<Kmer> kmers,
     ArrayView<std::size_t> offsets,
     ArrayView<std::uint32_t> record_offsets,
-    ArrayView<bool> is_targets,
-    std::size_t total_tar,
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>>& target_ranges,
     std::size_t kmerlen,
     std::size_t windowsize,
     std::size_t min_len,
     double consec_kmer_mul
 ) {
-    // Collect and position-sort all k-mers included in the subgraph
-    std::vector<SubgraphKmer> sg_kmers; // K-mers of the current subgraph
-    // Each node in a subgraph should contain roughly total_tar k-mers
-    sg_kmers.reserve(2 * total_tar * subgraph.size());
+    // Collect and position-sort all target k-mers included in the subgraph
+    std::vector<KmerRange> ranges;
+    ranges.reserve(subgraph.size());
+    std::size_t n_kmers = 0;
+    const auto before_record = [](const Kmer& kmer, std::uint32_t record_idx) {
+        return kmer.record_idx < record_idx;
+    };
     for (const auto node_idx : subgraph) {
         if (offsets.empty() || node_idx >= offsets.size() - 1) {
             throw std::invalid_argument("subgraph node index is out of bounds");
@@ -117,10 +137,47 @@ std::optional<Signature> extract_worker(
         if (start >= stop || stop > kmers.size()) {
             throw std::invalid_argument("Node k-mer range is invalid");
         }
-        for (std::size_t i = start; i < stop; ++i) {
-            sg_kmers.push_back({node_idx, kmers[i].record_idx, kmers[i].pos});
+        if (
+            kmers[start].record_idx < record_offsets[0] ||
+            kmers[stop - 1].record_idx >= record_offsets[record_offsets.size() - 1]
+        ) {
+            throw std::invalid_argument("k-mer record_idx is outside record_offsets");
+        }
+
+        // Find intersections with target_ranges using binary search
+        auto begin = kmers.begin() + start;
+        const auto end = kmers.begin() + stop;
+        for (const auto& [first, past] : target_ranges) {
+            if (first > (end - 1)->record_idx) {
+                break;
+            }
+            if (past <= begin->record_idx) {
+                continue;
+            }
+            begin = std::lower_bound(begin, end, first, before_record);
+            const auto next = std::lower_bound(begin, end, past, before_record);
+            if (begin != next) {
+                ranges.push_back({node_idx, begin, next});
+                n_kmers += next - begin;
+            }
+            begin = next;
+            if (begin == end) {
+                break;
+            }
         }
     }
+    if (n_kmers == 0) {
+        return std::nullopt;
+    }
+    // Target k-mers of the current subgraph
+    std::vector<SubgraphKmer> sg_kmers;
+    sg_kmers.reserve(n_kmers);
+    for (const auto& range : ranges) {
+        for (auto it = range.begin; it != range.end; ++it) {
+            sg_kmers.push_back({range.node_idx, it->record_idx, it->pos});
+        }
+    }
+    std::vector<KmerRange>().swap(ranges);
     std::sort(sg_kmers.begin(), sg_kmers.end(), [](const auto& a, const auto& b) {
         if (a.record_idx != b.record_idx) {
             return a.record_idx < b.record_idx;
@@ -129,165 +186,128 @@ std::optional<Signature> extract_worker(
         }
     });
 
-    // Select the longest consecutive k-mer run from each assembly
-    std::vector<ConsecutiveKmers> all_runs;
-    all_runs.reserve(std::min(is_targets.size(), sg_kmers.size()));
-    const double max_gap = consec_kmer_mul * windowsize;
-    std::size_t assembly_idx = 0;
-    for (std::size_t begin = 0; begin < sg_kmers.size();) {
-        while (
-            assembly_idx + 1 < record_offsets.size() &&
-            sg_kmers[begin].record_idx >= record_offsets[assembly_idx + 1]
-        ) {
-            ++assembly_idx;
-        }
-        if (
-            assembly_idx >= is_targets.size() ||
-            sg_kmers[begin].record_idx < record_offsets[assembly_idx]
-        ) {
-            throw std::invalid_argument("k-mer record_idx is outside record_offsets");
-        }
-
-        const std::size_t assembly_end_record = record_offsets[assembly_idx + 1];
-        std::size_t best_begin = begin;
-        std::size_t best_end = begin;
-        std::size_t best_run_size = 0;
-        std::size_t n_repeats = 0;
-        while (
-            begin < sg_kmers.size() &&
-            sg_kmers[begin].record_idx < assembly_end_record
-        ) {
-            std::size_t end = begin + 1;
-            while (
-                end < sg_kmers.size() &&
-                sg_kmers[end].record_idx == sg_kmers[begin].record_idx &&
-                sg_kmers[end].pos - sg_kmers[end - 1].pos <= max_gap
-            ) {
-                ++end;
-            }
-            ++n_repeats;
-
-            const std::size_t run_size = end - begin;
-            if (run_size > best_run_size) {
-                best_begin = begin;
-                best_end = end;
-                best_run_size = run_size;
-            }
-            begin = end;
-        }
-
-        ConsecutiveKmers best_run{
-            {
-                assembly_idx,
-                sg_kmers[best_begin].record_idx - record_offsets[assembly_idx],
-                sg_kmers[best_begin].pos,
-                sg_kmers[best_end - 1].pos + kmerlen,
-                best_run_size,
-                n_repeats
-            },
-            is_targets[assembly_idx],
-            {}
-        };
-        best_run.node_indices.reserve(best_run_size);
-        for (std::size_t i = best_begin; i < best_end; ++i) {
-            best_run.node_indices.push_back(sg_kmers[i].node_idx);
-        }
-        all_runs.push_back(std::move(best_run));
-    }
-
-    // K-mer runs in different assemblies may have the same k-mer order (regardless of orientation)
-    // Count the number of target assemblies for each unique canonical k-mer order
+    // Count the canonical order of the longest k-mer run in each target assembly
     ankerl::unordered_dense::map<
         std::vector<std::size_t>,
         CanonicalCount,
         VectorHash
     > canonical_counts;
-    canonical_counts.reserve(all_runs.size());
-    std::size_t first_seen = 0;
-    for (const auto& run : all_runs) {
-        if (!run.is_target) {
-            continue;
+    // Reusable storage for the canonical k-mer order of each assembly
+    std::vector<std::size_t> order;
+    const double max_gap = consec_kmer_mul * windowsize;
+    // Locate the assembly containing the first occurrence, skipping empty assemblies
+    std::size_t assembly_idx = std::upper_bound(
+        record_offsets.begin(),
+        record_offsets.end(),
+        sg_kmers.front().record_idx
+    ) - record_offsets.begin() - 1;
+    const auto* sg_kmers_end = sg_kmers.data() + sg_kmers.size();
+    for (const auto* begin = sg_kmers.data(); begin < sg_kmers_end;) {
+        while (
+            assembly_idx + 1 < record_offsets.size() &&
+            begin->record_idx >= record_offsets[assembly_idx + 1]
+        ) {
+            ++assembly_idx;
         }
 
+        // Keep the first longest run and count all runs in this assembly
+        const std::size_t assembly_end_record = record_offsets[assembly_idx + 1];
+        const auto* best_begin = begin;
+        std::size_t best_run_size = 0;
+        std::size_t n_repeats = 0;
+        while (
+            begin < sg_kmers_end &&
+            begin->record_idx < assembly_end_record
+        ) {
+            const auto* end = begin + 1;
+            while (
+                end < sg_kmers_end &&
+                end->record_idx == begin->record_idx &&
+                end->pos - (end - 1)->pos <= max_gap
+            ) {
+                ++end;
+            }
+            ++n_repeats;
+
+            const auto run_size = static_cast<std::size_t>(end - begin);
+            if (run_size > best_run_size) {
+                best_begin = begin;
+                best_run_size = run_size;
+            }
+            begin = end;
+        }
+
+        // Add the canonical order of the longest run to canonical_counts
+        order.clear();
+        order.reserve(best_run_size);
+        for (auto it = best_begin; it != best_begin + best_run_size; ++it) {
+            order.push_back(it->node_idx);
+        }
         const bool is_forward = std::lexicographical_compare(
-            run.node_indices.begin(), run.node_indices.end(),
-            run.node_indices.rbegin(), run.node_indices.rend()
+            order.begin(), order.end(), order.rbegin(), order.rend()
         );
-        decltype(canonical_counts)::iterator it;
-        bool inserted;
-        if (is_forward) {
-            std::tie(it, inserted) = canonical_counts.try_emplace(
-                run.node_indices,
-                CanonicalCount{0, 0, 0, first_seen}
-            );
-        } else {
-            std::vector<std::size_t> reverse(run.node_indices.rbegin(), run.node_indices.rend());
-            std::tie(it, inserted) = canonical_counts.try_emplace(
-                std::move(reverse),
-                CanonicalCount{0, 0, 0, first_seen}
-            );
+        if (!is_forward) {
+            std::reverse(order.begin(), order.end());
         }
-        if (inserted) {
-            ++first_seen;
+        // try_emplace moves the buffer only for a new key
+        auto& cnt = canonical_counts.try_emplace(std::move(order)).first->second;
+        // Update canonical-order counts and retain the first run of each orientation
+        auto& orientation_count = is_forward ? cnt.forward_count : cnt.reverse_count;
+        if (orientation_count == 0) {
+            (is_forward ? cnt.first_forward : cnt.first_reverse) =
+                {assembly_idx, best_begin, n_repeats};
         }
-        auto& cnt = it->second;
-        ++cnt.count;
-        ++(is_forward ? cnt.forward_count : cnt.reverse_count);
-    }
-    // Subgraph has no k-mers in target assemblies
-    if (canonical_counts.empty()) {
-        return std::nullopt;
+        ++orientation_count;
     }
 
     // Choose the highest-scoring canonical order
+    // unordered_dense iterates in insertion order when no entries are erased
     // Choose the first encountered order (smaller assembly index) when scores are the same
-    auto best_order = canonical_counts.begin();
-    for (auto it = canonical_counts.begin(); it != canonical_counts.end(); ++it) {
-        const auto score = it->first.size() * it->second.count;
-        const auto best_score = best_order->first.size() * best_order->second.count;
-        if (
-            score > best_score ||
-            (score == best_score && it->second.first_seen < best_order->second.first_seen)
-        ) {
-            best_order = it;
+    auto best_it = canonical_counts.begin();
+    auto best_score = best_it->first.size() * best_it->second.count();
+    for (auto it = best_it + 1; it != canonical_counts.end(); ++it) {
+        const auto score = it->first.size() * it->second.count();
+        if (score > best_score) {
+            best_it = it;
+            best_score = score;
         }
     }
-    // Choose the most common orientation as the representative
-    auto rep = best_order->first;
-    const auto& rep_count = best_order->second;
-    if (rep_count.reverse_count > rep_count.forward_count) {
-        std::reverse(rep.begin(), rep.end());
-    }
-
+    const auto& rep_order = best_it->first;
+    const auto& rep_cnt = best_it->second;
     // Reject representatives with only one k-mer
-    if (rep.size() == 1) {
+    if (rep_order.size() == 1) {
         return std::nullopt;
     }
     // Reject representatives with duplicate k-mers
     ankerl::unordered_dense::set<std::size_t> unique_indices;
-    unique_indices.reserve(rep.size());
-    for (const auto node_idx : rep) {
+    unique_indices.reserve(rep_order.size());
+    for (const auto node_idx : rep_order) {
         if (!unique_indices.insert(node_idx).second) {
             return std::nullopt;
         }
     }
 
-    // Find the first target assembly containing the representative
-    const auto rep_run = std::find_if(all_runs.begin(), all_runs.end(), [&](const auto& run) {
-        return run.is_target && run.node_indices == rep;
-    });
-    if (rep_run == all_runs.end()) {
-        throw std::logic_error("representative signature location not found");
-    }
-    const std::size_t length = rep_run->location.stop - rep_run->location.start;
+    // Recover the location from the first run in the majority orientation
+    const auto& run = rep_cnt.reverse_count > rep_cnt.forward_count
+        ? rep_cnt.first_reverse
+        : rep_cnt.first_forward; // Prefer forward on ties
+    const SubgraphLoc location{
+        run.assembly_idx,
+        run.begin->record_idx - record_offsets[run.assembly_idx],
+        run.begin->pos,
+        run.begin[rep_order.size() - 1].pos + kmerlen,
+        rep_order.size(),
+        run.n_repeats
+    };
+    const std::size_t length = location.stop - location.start;
     if (length < min_len) {
         return std::nullopt;
     }
 
     return Signature{
         subgraph_idx,
-        rep_run->location,
-        rep_count.count
+        location,
+        rep_cnt.count()
     };
 }
 
@@ -331,7 +351,8 @@ void fetch_signature_sequences(
 
     // Read different assemblies in parallel and slice each requested sequence interval
     log_python(
-        " - Fetching signature sequences (" + std::to_string(groups.size()) + " assemblies to be loaded)..."
+        " - Fetching signature sequences (" +
+        std::to_string(groups.size()) + " assemblies to be loaded)..."
     );
     std::vector<FastaRecord> fasta_records(signatures.size());
     pool.parallel_for(groups.size(), [&](std::size_t group_idx) {
@@ -421,6 +442,19 @@ std::vector<Signature> extract_signatures(
         return {};
     }
 
+    // Merge adjacent target record intervals before starting the workers
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> target_ranges;
+    for (std::size_t i = 0; i < is_targets.size(); ++i) {
+        if (!is_targets[i] || record_offsets[i] == record_offsets[i + 1]) {
+            continue;
+        }
+        if (!target_ranges.empty() && target_ranges.back().second == record_offsets[i]) {
+            target_ranges.back().second = record_offsets[i + 1];
+        } else {
+            target_ranges.emplace_back(record_offsets[i], record_offsets[i + 1]);
+        }
+    }
+
     std::vector<std::optional<Signature>> extracted(subgraphs.size());
     pool.parallel_for(subgraphs.size(), [&](std::size_t subgraph_idx) {
         extracted[subgraph_idx] = extract_worker(
@@ -429,8 +463,7 @@ std::vector<Signature> extract_signatures(
             kmers,
             offsets,
             record_offsets,
-            is_targets,
-            total_tar,
+            target_ranges,
             kmerlen,
             windowsize,
             min_len,
@@ -451,7 +484,14 @@ std::vector<Signature> extract_signatures(
     log_python(" - Found " + std::to_string(signatures.size()) + " valid signatures");
 
     if (fasta_path && csv_path) {
-        fetch_signature_sequences(signatures, assembly_paths, *fasta_path, *csv_path, total_tar, pool);
+        fetch_signature_sequences(
+            signatures,
+            assembly_paths,
+            *fasta_path,
+            *csv_path,
+            total_tar,
+            pool
+        );
     }
     return signatures;
 }
