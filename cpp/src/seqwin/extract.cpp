@@ -115,7 +115,7 @@ std::optional<Signature> extract_worker(
     ArrayView<Kmer> kmers,
     ArrayView<std::size_t> offsets,
     ArrayView<std::uint32_t> record_offsets,
-    const std::vector<std::pair<std::uint32_t, std::uint32_t>>& target_ranges,
+    const std::vector<IndexRange<std::uint32_t>>& target_ranges,
     std::size_t kmerlen,
     std::size_t windowsize,
     std::size_t min_len,
@@ -137,30 +137,34 @@ std::optional<Signature> extract_worker(
         if (start >= stop || stop > kmers.size()) {
             throw std::invalid_argument("Node k-mer range is invalid");
         }
+        const auto* begin = kmers.begin() + start;
+        const auto* end = kmers.begin() + stop;
         if (
-            kmers[start].record_idx < record_offsets[0] ||
-            kmers[stop - 1].record_idx >= record_offsets[record_offsets.size() - 1]
+            begin->record_idx < record_offsets[0] ||
+            (end - 1)->record_idx >= record_offsets[record_offsets.size() - 1]
         ) {
             throw std::invalid_argument("k-mer record_idx is outside record_offsets");
         }
 
         // Find intersections with target_ranges using binary search
-        auto begin = kmers.begin() + start;
-        const auto end = kmers.begin() + stop;
-        for (const auto& [first, past] : target_ranges) {
-            if (first > (end - 1)->record_idx) {
+        for (const auto& [record_start, record_stop] : target_ranges) {
+            if (record_start > (end - 1)->record_idx) {
                 break;
             }
-            if (past <= begin->record_idx) {
+            if (record_stop <= begin->record_idx) {
                 continue;
             }
-            begin = std::lower_bound(begin, end, first, before_record);
-            const auto next = std::lower_bound(begin, end, past, before_record);
-            if (begin != next) {
-                ranges.push_back({node_idx, begin, next});
-                n_kmers += next - begin;
+            const auto* range_begin = std::lower_bound(
+                begin, end, record_start, before_record
+            );
+            const auto* range_end = std::lower_bound(
+                range_begin, end, record_stop, before_record
+            );
+            if (range_begin != range_end) {
+                ranges.push_back({node_idx, range_begin, range_end});
+                n_kmers += range_end - range_begin;
             }
-            begin = next;
+            begin = range_end;
             if (begin == end) {
                 break;
             }
@@ -173,8 +177,8 @@ std::optional<Signature> extract_worker(
     std::vector<SubgraphKmer> sg_kmers;
     sg_kmers.reserve(n_kmers);
     for (const auto& range : ranges) {
-        for (auto it = range.begin; it != range.end; ++it) {
-            sg_kmers.push_back({range.node_idx, it->record_idx, it->pos});
+        for (const auto* kmer = range.begin; kmer != range.end; ++kmer) {
+            sg_kmers.push_back({range.node_idx, kmer->record_idx, kmer->pos});
         }
     }
     std::vector<KmerRange>().swap(ranges);
@@ -211,13 +215,13 @@ std::optional<Signature> extract_worker(
         }
 
         // Keep the first longest run and count all runs in this assembly
-        const std::size_t assembly_end_record = record_offsets[assembly_idx + 1];
+        const std::size_t record_stop = record_offsets[assembly_idx + 1];
         const auto* best_begin = begin;
-        std::size_t best_run_size = 0;
+        const auto* best_end = begin;
         std::size_t n_repeats = 0;
         while (
             begin < sg_kmers_end &&
-            begin->record_idx < assembly_end_record
+            begin->record_idx < record_stop
         ) {
             const auto* end = begin + 1;
             while (
@@ -229,19 +233,18 @@ std::optional<Signature> extract_worker(
             }
             ++n_repeats;
 
-            const auto run_size = static_cast<std::size_t>(end - begin);
-            if (run_size > best_run_size) {
+            if (end - begin > best_end - best_begin) {
                 best_begin = begin;
-                best_run_size = run_size;
+                best_end = end;
             }
             begin = end;
         }
 
         // Add the canonical order of the longest run to canonical_counts
         order.clear();
-        order.reserve(best_run_size);
-        for (auto it = best_begin; it != best_begin + best_run_size; ++it) {
-            order.push_back(it->node_idx);
+        order.reserve(best_end - best_begin);
+        for (const auto* kmer = best_begin; kmer != best_end; ++kmer) {
+            order.push_back(kmer->node_idx);
         }
         const bool is_forward = std::lexicographical_compare(
             order.begin(), order.end(), order.rbegin(), order.rend()
@@ -440,15 +443,15 @@ std::vector<Signature> extract_signatures(
     }
 
     // Merge adjacent target record intervals before starting the workers
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> target_ranges;
+    std::vector<IndexRange<std::uint32_t>> target_ranges;
     for (std::size_t i = 0; i < is_targets.size(); ++i) {
         if (!is_targets[i] || record_offsets[i] == record_offsets[i + 1]) {
             continue;
         }
-        if (!target_ranges.empty() && target_ranges.back().second == record_offsets[i]) {
-            target_ranges.back().second = record_offsets[i + 1];
+        if (!target_ranges.empty() && target_ranges.back().stop == record_offsets[i]) {
+            target_ranges.back().stop = record_offsets[i + 1];
         } else {
-            target_ranges.emplace_back(record_offsets[i], record_offsets[i + 1]);
+            target_ranges.push_back({record_offsets[i], record_offsets[i + 1]});
         }
     }
 

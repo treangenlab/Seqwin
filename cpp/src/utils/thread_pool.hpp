@@ -70,8 +70,10 @@ public:
      * @param fn Function invoked once for each item.
      */
     template <typename Fn>
-    void parallel_for(std::size_t n_items, Fn&& fn)
-    {
+    void parallel_for(
+        std::size_t n_items,
+        Fn&& fn
+    ) {
         using FnType = std::decay_t<Fn>;
         static_assert(
             std::is_invocable_v<FnType&, std::size_t> ||
@@ -84,9 +86,9 @@ public:
 
         auto item_fn = std::make_shared<FnType>(std::forward<Fn>(fn));
         parallel_for_chunks(n_items, [item_fn](
-            std::size_t start, std::size_t end, std::size_t chunk_id
+            std::size_t start, std::size_t stop, std::size_t chunk_id
         ) {
-            for (std::size_t i = start; i < end; ++i) {
+            for (std::size_t i = start; i < stop; ++i) {
                 if constexpr (std::is_invocable_v<FnType&, std::size_t, std::size_t>) {
                     std::invoke(*item_fn, i, chunk_id);
                 } else {
@@ -99,7 +101,7 @@ public:
     /**
      * @brief Run a function over contiguous chunks of `[0, n_items)`.
      *
-     * The callable receives `(start, end, chunk_id)`, where `[start, end)` is a
+     * The callable receives `(start, stop, chunk_id)`, where `[start, stop)` is a
      * non-empty contiguous partition. The `chunk_id` identifies that logical
      * scheduler partition and is not guaranteed to identify the physical thread
      * executing it. Chunk IDs are contiguous from zero and always less than
@@ -113,12 +115,14 @@ public:
      * @param fn Function invoked once for each non-empty chunk.
      */
     template <typename Fn>
-    void parallel_for_chunks(std::size_t n_items, Fn&& fn)
-    {
+    void parallel_for_chunks(
+        std::size_t n_items,
+        Fn&& fn
+    ) {
         using FnType = std::decay_t<Fn>;
         static_assert(
             std::is_invocable_v<FnType&, std::size_t, std::size_t, std::size_t>,
-            "parallel_for_chunks callback must accept (start, end, chunk_id)"
+            "parallel_for_chunks callback must accept (start, stop, chunk_id)"
         );
         if (n_items == 0) {
             return;
@@ -128,7 +132,9 @@ public:
         const std::size_t base = n_items / n_chunks;
         const std::size_t rem = n_items % n_chunks;
 
-        auto shared_fn = std::make_shared<std::function<void(std::size_t, std::size_t, std::size_t)>>(std::forward<Fn>(fn));
+        auto shared_fn = std::make_shared<
+            std::function<void(std::size_t, std::size_t, std::size_t)>
+        >(std::forward<Fn>(fn));
 
         {
             std::unique_lock<std::mutex> lock(mutex_);
@@ -140,9 +146,9 @@ public:
 
             for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
                 const std::size_t start = chunk_id * base + std::min(chunk_id, rem);
-                const std::size_t end = start + base + (chunk_id < rem ? 1 : 0);
+                const std::size_t stop = start + base + (chunk_id < rem ? 1 : 0);
                 ++pending_tasks_;
-                tasks_.push_back(Task{start, end, chunk_id, shared_fn, current_epoch_});
+                tasks_.push_back(Task{start, stop, chunk_id, shared_fn, current_epoch_});
             }
             cv_job_.notify_all();
         }
@@ -157,7 +163,7 @@ public:
 private:
     struct Task {
         std::size_t start;
-        std::size_t end;
+        std::size_t stop;
         std::size_t chunk_id;
         std::shared_ptr<std::function<void(std::size_t, std::size_t, std::size_t)>> fn;
         std::size_t epoch;
@@ -178,7 +184,7 @@ private:
             }
 
             try {
-                (*task.fn)(task.start, task.end, task.chunk_id);
+                (*task.fn)(task.start, task.stop, task.chunk_id);
             } catch (...) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (!current_exception_) {

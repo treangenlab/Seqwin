@@ -15,6 +15,15 @@
 namespace seqwin::internal {
 
 /**
+ * @brief Half-open numerical index range [start, stop).
+ */
+template <typename T>
+struct IndexRange {
+    T start;
+    T stop;
+};
+
+/**
  * @brief Stable parallel LSD radix sort over an unsigned 64-bit key.
  *
  * Sorts `values` in place according to the key returned by `key`.
@@ -70,22 +79,22 @@ void lsd_radix_sort(
             ++local_counts[static_cast<std::size_t>(bucket)];
         });
 
-        std::size_t current = 0;
+        std::size_t cursor = 0;
         for (std::size_t bucket_i = 0; bucket_i < bucket_count; ++bucket_i) {
             const auto bucket = ascending ? bucket_i : bucket_count - bucket_i - 1;
             for (std::size_t chunk_id = 0; chunk_id < pool.size(); ++chunk_id) {
                 auto& value = counts[chunk_id * bucket_count + bucket];
                 const auto count = value;
-                value = current;
-                current += count;
+                value = cursor;
+                cursor += count;
             }
         }
 
         pool.parallel_for(n, [&](std::size_t i, std::size_t chunk_id) {
             auto* local_offsets = counts.data() + chunk_id * bucket_count;
             const auto bucket = (std::invoke(key, static_cast<const T&>(src[i])) >> shift) & bucket_mask;
-            const auto pos = local_offsets[static_cast<std::size_t>(bucket)]++;
-            dst[pos] = src[i];
+            const auto dst_i = local_offsets[static_cast<std::size_t>(bucket)]++;
+            dst[dst_i] = src[i];
         });
 
         std::swap(src, dst);

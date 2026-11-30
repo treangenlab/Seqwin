@@ -29,11 +29,11 @@ bool ends_with(
 }
 
 std::string extract_id(std::string_view header) {
-    const std::size_t id_end = header.find_first_of(" \t\n\r\f\v");
-    if (id_end == std::string_view::npos) {
+    const std::size_t id_stop = header.find_first_of(" \t\n\r\f\v");
+    if (id_stop == std::string_view::npos) {
         return std::string(header);
     }
-    return std::string(header.substr(0, id_end));
+    return std::string(header.substr(0, id_stop));
 }
 
 bool is_ascii_whitespace_only(std::string_view text) {
@@ -119,8 +119,7 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& assembly_path) {
     }
 
     struct GzCloser {
-        void operator()(gzFile_s* f) const
-        {
+        void operator()(gzFile_s* f) const {
             if (f != nullptr) {
                 gzclose(reinterpret_cast<gzFile>(f));
             }
@@ -172,11 +171,11 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& assembly_path) {
 
             const std::size_t nl = carry.find('\n', search_start);
             if (nl != std::string::npos) {
-                std::size_t end = nl;
-                if (end > line_start && carry[end - 1] == '\r') {
-                    --end;
+                std::size_t line_stop = nl;
+                if (line_stop > line_start && carry[line_stop - 1] == '\r') {
+                    --line_stop;
                 }
-                line = std::string_view(carry.data() + line_start, end - line_start);
+                line = std::string_view(carry.data() + line_start, line_stop - line_start);
                 line_start = nl + 1;
                 search_start = line_start;
                 return true;
@@ -186,13 +185,13 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& assembly_path) {
 
             if (at_eof) {
                 if (line_start < carry.size()) {
-                    std::size_t end = carry.size();
-                    if (end > line_start && carry[end - 1] == '\r') {
-                        --end;
+                    std::size_t line_stop = carry.size();
+                    if (line_stop > line_start && carry[line_stop - 1] == '\r') {
+                        --line_stop;
                     }
                     line = std::string_view(
                         carry.data() + line_start,
-                        end - line_start
+                        line_stop - line_start
                     );
                     line_start = carry.size();
                     search_start = line_start;

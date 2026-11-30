@@ -34,36 +34,36 @@ TargetPrevalences build_target_prevalences(
     ThreadPool& pool
 ) {
     // Group consecutive assemblies in the selected group into index ranges
-    std::vector<std::pair<std::size_t, std::size_t>> assembly_ranges;
-    for (std::size_t i = 0; i < is_targets.size(); ++i) {
-        if (is_targets[i] == count_targets) {
-            if (assembly_ranges.empty() || assembly_ranges.back().second != i) {
-                assembly_ranges.emplace_back(i, i + 1);
+    std::vector<IndexRange<std::uint32_t>> group_ranges;
+    for (std::uint32_t assembly_idx = 0; assembly_idx < is_targets.size(); ++assembly_idx) {
+        if (is_targets[assembly_idx] == count_targets) {
+            if (group_ranges.empty() || group_ranges.back().stop != assembly_idx) {
+                group_ranges.push_back({assembly_idx, assembly_idx + 1});
             } else {
-                assembly_ranges.back().second = i + 1;
+                group_ranges.back().stop = assembly_idx + 1;
             }
         }
     }
     NoInitArray<Counter> counts(prevalences.size());
     pool.parallel_for_chunks(
-        prevalences.size(), [&](std::size_t start, std::size_t end, std::size_t
+        prevalences.size(), [&](std::size_t node_start, std::size_t node_stop, std::size_t
     ) {
         std::fill(
-            counts.begin() + start,
-            counts.begin() + end,
+            counts.begin() + node_start,
+            counts.begin() + node_stop,
             Counter{0}
         );
-        for (const auto& [begin, stop] : assembly_ranges) {
-            for (std::size_t assembly_idx = begin; assembly_idx < stop; ++assembly_idx) {
+        for (const auto& [start, stop] : group_ranges) {
+            for (std::size_t assembly_idx = start; assembly_idx < stop; ++assembly_idx) {
                 if (node_offsets[assembly_idx] == node_offsets[assembly_idx + 1]) {
                     continue;
                 }
-                const auto* assembly_start = assembly_nodes.data() + node_offsets[assembly_idx];
-                const auto* assembly_end = assembly_nodes.data() + node_offsets[assembly_idx + 1];
-                const auto* first = std::lower_bound(assembly_start, assembly_end, start);
-                const auto* last = std::lower_bound(first, assembly_end, end);
-                for (auto it = first; it != last; ++it) {
-                    ++counts[*it];
+                const auto* begin = assembly_nodes.data() + node_offsets[assembly_idx];
+                const auto* end = assembly_nodes.data() + node_offsets[assembly_idx + 1];
+                const auto* worker_begin = std::lower_bound(begin, end, node_start);
+                const auto* worker_end = std::lower_bound(worker_begin, end, node_stop);
+                for (const auto* node = worker_begin; node != worker_end; ++node) {
+                    ++counts[*node];
                 }
             }
         }
@@ -130,8 +130,7 @@ GraphTopology prune_graph(
     // Store each retained edge as two endpoint records
     std::vector<Endpoint> endpoints;
     target_prevalences.with([&](const auto& n_tar_at) {
-        for (std::size_t i = 0; i < edges.size(); ++i) {
-            const auto& edge = edges[i];
+        for (const auto& edge : edges) {
             if (edge.weight <= th) {
                 break;
             }

@@ -107,13 +107,13 @@ public:
         return offsets_.empty() ? 0 : offsets_.size() - 1;
     }
 
-    ArrayView<std::size_t> neighbors(std::size_t node_index) const {
+    ArrayView<std::size_t> neighbors(std::size_t node_idx) const {
         if (neighbors_.empty()) {
             return {nullptr, 0};
         }
         return {
-            neighbors_.data() + offsets_[node_index],
-            offsets_[node_index + 1] - offsets_[node_index]
+            neighbors_.data() + offsets_[node_idx],
+            offsets_[node_idx + 1] - offsets_[node_idx]
         };
     }
 

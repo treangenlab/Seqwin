@@ -48,13 +48,11 @@ public:
     /** Hash value of the k-mers represented by this node. */
     std::uint64_t hash;
     /** Number of k-mer occurrences represented by this node. */
-    std::size_t count() const noexcept
-    {
+    std::size_t count() const noexcept {
         return static_cast<std::size_t>(packed_ >> worker_bits);
     }
     /** Logical worker that produced this node. Used by the merging step. */
-    std::size_t worker_id() const noexcept
-    {
+    std::size_t worker_id() const noexcept {
         return static_cast<std::size_t>(packed_ & worker_mask);
     }
 
@@ -80,23 +78,23 @@ private:
 /**
  * @brief Worker-local k-mer graph node used in standard mode.
  *
- * `start` and `count()` define a range in `WorkerGraph::kmers`.
+ * `offset` and `count()` define a range in `WorkerGraph::kmers`.
  */
 struct WorkerNode : WorkerNodeLM {
     WorkerNode() noexcept = default;
 
     WorkerNode(
         std::uint64_t hash_,
-        std::size_t start_,
+        std::size_t offset_,
         std::size_t count_,
         std::size_t worker_id_
     )
         : WorkerNodeLM(hash_, count_, worker_id_),
-          start(start_)
+          offset(offset_)
     {}
 
-    /** Start of entries in `WorkerGraph::kmers` for this node. */
-    std::size_t start;
+    /** Offset into `WorkerGraph::kmers` for this node. */
+    std::size_t offset;
 };
 
 static_assert(std::is_default_constructible_v<WorkerNodeLM>);
@@ -146,9 +144,9 @@ struct WorkerGraph {
     /** Number of worker-local nodes materialized by this worker. */
     std::size_t n_nodes = 0;
     /** Global index of the first assembly assigned to this worker. */
-    std::size_t start_assembly = 0;
+    std::size_t assembly_start = 0;
     /** Global index one past the last assembly assigned to this worker. */
-    std::size_t end_assembly = 0;
+    std::size_t assembly_stop = 0;
 };
 
 using KmerMap = ankerl::unordered_dense::map<
