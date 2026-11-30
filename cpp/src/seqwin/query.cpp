@@ -38,13 +38,12 @@ void calculate_thresholds(
             );
         }
         internal::log_python(
-            " - Subgraph size limit is set to [" +
-            std::to_string(min_nodes) + ", " + std::to_string(*max_nodes) + "]"
+            " - Subgraph size range: [" + std::to_string(min_nodes) +
+            ", " + std::to_string(*max_nodes) + "] nodes"
         );
     } else {
         internal::log_python(
-            " - Upper limit of subgraph size is not set. Lower limit is set to " + std::to_string(min_nodes),
-            "warning"
+            " - Subgraph size range: at least " + std::to_string(min_nodes) + " nodes (no upper limit)"
         );
     }
 
@@ -177,13 +176,12 @@ QueryResults query(
         config.n_neg_th
     );
     internal::log_python(
-        " - Removed " + std::to_string(graph.edges.size() - results.edges.size()) +
-        " edges failing weight/target prevalence thresholds, " +
-        std::to_string(results.edges.size()) + " edges left"
+        " - Retained " + std::to_string(results.edges.size()) +
+        " of " + std::to_string(graph.edges.size()) + " edges"
     );
     internal::log_python(
-        " - Removed " + std::to_string(graph.nodes.prevalences.size() - results.nodes.size()) +
-        " isolated nodes, " + std::to_string(results.nodes.size()) + " nodes left"
+        " - Retained " + std::to_string(results.nodes.size()) +
+        " of " + std::to_string(graph.nodes.prevalences.size()) + " nodes"
     );
     internal::log_python(
         " - Target prevalence threshold: " + std::to_string(results.n_tar_th) +
@@ -207,7 +205,10 @@ QueryResults query(
     );
     graph_topology.reset();
     if (results.subgraphs.empty()) {
-        throw std::runtime_error("No subgraphs found. Try relaxing the prevalence thresholds");
+        throw std::runtime_error(
+            "No subgraphs found. Try relaxing the prevalence thresholds "
+            "or reducing the minimum signature length"
+        );
     }
     internal::log_python(" - Found " + std::to_string(results.subgraphs.size()) + " subgraphs");
 

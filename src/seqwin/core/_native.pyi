@@ -295,10 +295,10 @@ class Signature:
     """A signature is extracted from a subgraph, represented by a
     consecutive k-mer run (a.k.a. the representative) found in target assemblies.
 
-    Forward and reversed k-mer orders are treated as the same canonical ordering.
-
-    The nucleotide sequence of the signature is fetched from the first target assembly
-    containing the representative.
+    Each target assembly contributes its longest run of subgraph k-mers.
+    Forward and reversed orders count toward the same canonical order.
+    The representative maximizes the number of k-mers times the number of supporting target assemblies.
+    Its sequence comes from the first k-mer run in the more frequent orientation.
     """
     @property
     def subgraph_idx(self) -> int:
@@ -310,7 +310,7 @@ class Signature:
         ...
     @property
     def n_tar(self) -> int:
-        """Number of target assemblies containing the representative."""
+        """Number of target assemblies whose longest run matches the representative."""
         ...
 
 def read_fasta(path: str | Path) -> list[FastaRecord]:

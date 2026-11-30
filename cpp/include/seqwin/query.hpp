@@ -68,7 +68,7 @@ struct QueryResults {
     std::vector<Subgraph> subgraphs;
     /**
      * Valid signatures extracted from the subgraphs, in subgraph order.
-
+     *
      * Not every subgraph yields a valid signature.
      * `Signature::subgraph_idx` identifies the corresponding subgraph.
      */

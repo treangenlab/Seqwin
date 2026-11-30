@@ -322,10 +322,6 @@ void fetch_signature_sequences(
     std::size_t total_tar,
     ThreadPool& pool
 ) {
-    if (signatures.empty()) {
-        throw std::invalid_argument("no valid signatures found in subgraphs");
-    }
-
     struct RequestGroup {
         std::size_t assembly_idx;
         std::vector<std::size_t> signature_indices;
@@ -404,8 +400,9 @@ void fetch_signature_sequences(
         const auto& sig = signatures[i];
         const auto& rec = fasta_records[i];
         fasta << '>' << rec.id << '\n';
-        for (std::size_t pos = 0; pos < rec.sequence.size(); pos += fasta_width) {
-            fasta << rec.sequence.substr(pos, fasta_width) << '\n';
+        const std::string_view sequence = rec.sequence;
+        for (std::size_t pos = 0; pos < sequence.size(); pos += fasta_width) {
+            fasta << sequence.substr(pos, fasta_width) << '\n';
         }
         write_csv_field(csv, rec.id);
         csv << ','
@@ -479,7 +476,7 @@ std::vector<Signature> extract_signatures(
         }
     }
     if (signatures.empty()) {
-        throw std::invalid_argument("no valid signatures found in subgraphs");
+        throw std::runtime_error("No valid signatures found in subgraphs");
     }
     log_python(" - Found " + std::to_string(signatures.size()) + " valid signatures");
 

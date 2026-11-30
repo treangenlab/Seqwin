@@ -18,7 +18,7 @@ __author__ = 'Michael X. Wang'
 __license__ = 'GPL 3.0'
 
 import logging, pickle
-from time import time
+from time import perf_counter
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
     logger.info(f'Building minimizer graph from {len(assemblies)} assemblies...')
     if config.low_memory:
         logger.warning(' - Low-memory mode is enabled; graph construction may take longer')
-    tik = time()
+    tik = perf_counter()
 
     graph = Graph(
         assembly_paths=assemblies.paths,
@@ -51,7 +51,7 @@ def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
     logger.info(f' - Found {len(graph.nodes)} nodes (unique minimizers)')
     logger.info(f' - Found {len(graph.edges)} weighted edges')
 
-    print_time_delta(time()-tik)
+    print_time_delta(perf_counter() - tik)
     return graph
 
 
@@ -61,7 +61,7 @@ def _query_graph(
     """Query the minimizer graph for target-specific signatures.
     """
     logger.info('Querying minimizer graph...')
-    tik = time()
+    tik = perf_counter()
 
     fasta_path = state.working_dir / WORKINGDIR.signatures_fasta
     csv_path = state.working_dir / WORKINGDIR.signatures_csv
@@ -89,11 +89,11 @@ def _query_graph(
         csv_path=str(csv_path),
     )
 
-    print_time_delta(time() - tik)
+    print_time_delta(perf_counter() - tik)
     return results
 
 
-class Seqwin(object):
+class Seqwin:
     """Seqwin run instance.
 
     Attributes:
@@ -191,6 +191,7 @@ class Seqwin(object):
             logger.info(f'Minimizer graph saved as {graph_path}')
 
         self.results = _query_graph(graph, assemblies, config, state)
+        del graph
 
         if config.run_blast and HAS_BLAST:
             logger.info('Evaluating signatures with BLAST...')
@@ -212,13 +213,14 @@ class Seqwin(object):
         elif config.run_blast:
             logger.error('NCBI BLAST+ is not installed. Signature evaluation is skipped.')
         else:
-            logger.warning('Signature evaluation is turned off, skip running BLAST')
+            logger.info('Signature evaluation is turned off, skip running BLAST')
 
         if config.save_pickle:
             results_path = working_dir / WORKINGDIR.results
             file_to_write(results_path, overwrite)
-            results_path.write_bytes(pickle.dumps(self, protocol=5))
-            logger.info(f'Run instance (includes all run data) saved as {results_path}')
+            with results_path.open('wb') as f:
+                pickle.dump(self, f, protocol=5)
+            logger.info(f'Run instance saved as {results_path}')
 
 
 def run(config: Config) -> Seqwin:
@@ -247,4 +249,5 @@ def load(path: str | Path) -> Seqwin:
     """
     if isinstance(path, str):
         path = Path(path)
-    return pickle.loads(path.read_bytes())
+    with path.open('rb') as f:
+        return pickle.load(f)

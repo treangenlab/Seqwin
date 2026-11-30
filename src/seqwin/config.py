@@ -59,7 +59,7 @@ class Config(BaseModel):
         prefix (Path): Parent path where the output directory will be created. Use the current working directory by default. [cwd]
         title (str): Name of the output directory created under `prefix`. ['seqwin-out']
         overwrite (bool): If True, overwrite existing output files. [False]
-        save_graph (bool): Save the minimizer graph before extracting signatures. [False]
+        save_graph (bool): Save the minimizer graph before querying for signatures. [False]
         save_pickle (bool): Save the completed Seqwin instance. [True]
 
         kmerlen (int): K-mer length. [21]
@@ -67,7 +67,7 @@ class Config(BaseModel):
         tar_weight (float): Weight for estimating the target prevalence threshold (0-1). Higher values favor higher target prevalence. [0.5]
         neg_rank (float): Quantile for estimating the non-target prevalence threshold (0-1). Lower values favor lower non-target prevalence. [0.2]
         min_len (int): Minimum length of output signatures. [200]
-        max_len (int | None): Estimated maximum length of output signatures. If None, use `max_nodes_cap` to limit subgraph size. [None]
+        max_len (int | None): Approximate maximum length of output signatures. If None, use `max_nodes_cap` to limit subgraph size. [None]
         run_blast (bool): If True, evaluate signature sequences with BLAST. [False]
         blast_neg_only (bool, deprecated): If True, only include non-target assemblies in the BLAST database. [False]
 
@@ -234,7 +234,7 @@ class WorkingDir:
         blast_dir (str): Directory for the BLAST database. ['blastdb']
         blast_log (str): Console output of the makeblastdb command, inside `blast_dir`. ['makeblastdb.log']
         signatures_fasta (str): Sequences and coordinates of candidate signatures. ['signatures.fasta']
-        signatures_csv (str): Metrics of candidate signatures. ['signatures.csv']
+        signatures_csv (str): Signature metadata and optional evaluation metrics. ['signatures.csv']
         results (str): The `Seqwin` instance (`entry.py`) saved as pickle. ['results.seqwin']
     """
     log: str = 'seqwin.log'

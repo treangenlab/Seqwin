@@ -130,7 +130,7 @@ def main(
     ),
     save_graph: bool = typer.Option(
         False, '--save-graph', show_default=False,
-        help='Save the minimizer graph before extracting signatures.',
+        help='Save the minimizer graph before querying for signatures.',
         rich_help_panel='Output options'
     ),
     kmerlen: int = typer.Option(
@@ -160,7 +160,7 @@ def main(
     ),
     max_len: int | None = typer.Option(
         None, '--max-len', show_default=False,
-        help='Estimated maximum length of output signatures.',
+        help='Approximate maximum length of output signatures.',
         rich_help_panel='Signature options'
     ),
     run_blast: bool = typer.Option(

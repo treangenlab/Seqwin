@@ -125,7 +125,8 @@ GraphTopology prune_graph(
     // Scan the prefix of edges (sorted by weight)
     // Keep edges with sufficient weight and target prevalence
     results.edges.clear();
-    const std::size_t th = edge_weight_th;
+    // Weights and prevalences should be strictly greater than edge_weight_th
+    const std::size_t th = static_cast<std::size_t>(edge_weight_th);
     // Store each retained edge as two endpoint records
     std::vector<Endpoint> endpoints;
     target_prevalences.with([&](const auto& n_tar_at) {

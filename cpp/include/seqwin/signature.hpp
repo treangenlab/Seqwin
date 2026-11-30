@@ -46,17 +46,17 @@ struct SubgraphLoc {
  * @brief A signature is extracted from a subgraph, represented by a
  * consecutive k-mer run (a.k.a. the representative) found in target assemblies.
  *
- * Forward and reversed k-mer orders are treated as the same canonical ordering.
- *
- * The nucleotide sequence of the signature is fetched from the first target assembly
- * containing the representative.
+ * Each target assembly contributes its longest run of subgraph k-mers.
+ * Forward and reversed orders count toward the same canonical order.
+ * The representative maximizes the number of k-mers times the number of supporting target assemblies.
+ * Its sequence comes from the first k-mer run in the more frequent orientation.
  */
 struct Signature {
     /** Index of the subgraph that produced the signature. */
     std::size_t subgraph_idx;
     /** Location and metadata of the representative. */
     SubgraphLoc location;
-    /** Number of target assemblies containing the representative. */
+    /** Number of target assemblies whose longest run matches the representative. */
     std::size_t n_tar;
 };
 
