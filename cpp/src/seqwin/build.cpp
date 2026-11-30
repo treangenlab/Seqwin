@@ -199,7 +199,8 @@ WorkerGraph build_worker(
         graph.nodes = NoInitArray<WorkerNode>(graph.n_nodes);
         graph.kmers = NoInitArray<Kmer>(graph.n_kmers);
 
-        // node_map values are repurposed as output offsets into graph.kmers
+        // Repurpose node_map counts as k-mer offsets,
+        // then use them as write cursors during scattering
         std::size_t offset = 0;
         for (auto& [hash, node_val] : node_map) {
             const std::size_t count = node_val;

@@ -159,10 +159,10 @@ using KmerMap = ankerl::unordered_dense::map<
 >;
 
 /**
- * @brief Per-worker maps from a k-mer hash to its start position in `Nodes::kmers`.
+ * @brief Per-worker maps from a k-mer hash to its offset in `Nodes::kmers`.
  *
  * Each worker/hash pair owns a disjoint segment inside `Nodes::kmers`.
- * When building `Nodes::kmers` in the low memory mode, these starts are mutated as cursors.
+ * During low-memory k-mer recomputing, these offsets are advanced as write cursors.
  */
 using KmerMaps = std::vector<KmerMap>;
 

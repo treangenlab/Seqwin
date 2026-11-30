@@ -415,7 +415,7 @@ static NoInitArray<Edge> merge_edges(
     });
 
     // Merge duplicate runs crossing chunk boundaries
-    // Now we only care about the first EdgeChunk::count edges of each chunk
+    // Now we only care about the first EdgeChunk::compact_count edges of each chunk
     // Entries after that are stale
     std::size_t n_edges = 0;
     WorkerEdge* previous = nullptr;

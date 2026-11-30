@@ -48,7 +48,7 @@ struct SubgraphLoc {
  *
  * Each target assembly contributes its longest run of subgraph k-mers.
  * Forward and reversed orders count toward the same canonical order.
- * The representative maximizes the number of k-mers times the number of supporting target assemblies.
+ * The representative maximizes the product of run size and the number of supporting target assemblies.
  * Its sequence comes from the first k-mer run in the more frequent orientation.
  */
 struct Signature {

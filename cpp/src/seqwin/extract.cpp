@@ -68,7 +68,11 @@ struct VectorHash {
 /**
  * @brief Target assembly counts and k-mer runs for a canonical k-mer order.
  *
- * The first encountered order wins score ties.
+ * A k-mer order and its reverse share the same canonical order,
+ * and their counts are combined when scoring canonical orders.
+ *
+ * Counts and the first encountered run are stored separately for each orientation,
+ * so that the representative can be selected from the majority orientation.
  */
 struct CanonicalCount {
     /** Number of target assemblies supporting the forward order. */
@@ -105,7 +109,8 @@ void write_csv_field(std::ostream& out, std::string_view value) {
  * @brief Extract a signature from one subgraph.
  *
  * Select the longest consecutive k-mer run from each target assembly.
- * Choose the canonical k-mer order that maximizes the product of run size and target prevalence.
+ * Choose the canonical k-mer order that maximizes the product of run size
+ * and the number of supporting target assemblies.
  *
  * Return `std::nullopt` if no valid signature is found.
  */
