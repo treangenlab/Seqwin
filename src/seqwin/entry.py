@@ -34,7 +34,7 @@ from .config import Config, RunState, config_logger, HAS_BLAST, WORKINGDIR
 def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
     """Build the minimizer graph.
     """
-    logger.info(f'Building minimizer graph from {len(assemblies)} assemblies...')
+    logger.info(f'Building minimizer graph from {len(assemblies):,} assemblies...')
     if config.low_memory:
         logger.warning(' - Low-memory mode is enabled; graph construction may take longer')
     tik = perf_counter()
@@ -47,9 +47,9 @@ def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
         low_memory=config.low_memory,
     )
 
-    logger.info(f' - Found {len(graph.nodes.kmers)} minimizers')
-    logger.info(f' - Found {len(graph.nodes)} nodes (unique minimizers)')
-    logger.info(f' - Found {len(graph.edges)} weighted edges')
+    logger.info(f' - Found {len(graph.nodes.kmers):,} minimizers')
+    logger.info(f' - Found {len(graph.nodes):,} nodes (unique minimizers)')
+    logger.info(f' - Found {len(graph.edges):,} weighted edges')
 
     print_time_delta(perf_counter() - tik)
     return graph

@@ -355,8 +355,7 @@ void fetch_signature_sequences(
 
     // Read different assemblies in parallel and slice each requested sequence interval
     log_python(
-        " - Fetching signature sequences (" +
-        std::to_string(groups.size()) + " assemblies to be loaded)..."
+        " - Fetching signature sequences (", groups.size(), " assemblies to be loaded)..."
     );
     std::vector<FastaRecord> fasta_records(signatures.size());
     pool.parallel_for(groups.size(), [&](std::size_t group_idx) {
@@ -421,8 +420,8 @@ void fetch_signature_sequences(
     }
     fasta.close();
     csv.close();
-    log_python(" - Signature sequences saved as " + fasta_path);
-    log_python(" - Signature metadata saved as " + csv_path);
+    log_python(" - Signature sequences saved as ", fasta_path);
+    log_python(" - Signature metadata saved as ", csv_path);
 }
 
 } // namespace
@@ -486,7 +485,7 @@ std::vector<Signature> extract_signatures(
     if (signatures.empty()) {
         throw std::runtime_error("No valid signatures found in subgraphs");
     }
-    log_python(" - Found " + std::to_string(signatures.size()) + " valid signatures");
+    log_python(" - Found ", signatures.size(), " valid signatures");
 
     if (fasta_path && csv_path) {
         fetch_signature_sequences(

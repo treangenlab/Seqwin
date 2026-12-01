@@ -327,7 +327,7 @@ void grow_subgraphs(
             results.subgraphs.push_back(std::move(subgraph));
         }
     }
-    log_python(" - Found " + std::to_string(n_seeds) + " eligible seed nodes");
+    log_python(" - Found ", n_seeds, " eligible seed nodes");
 }
 
 } // namespace seqwin::internal

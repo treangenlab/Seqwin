@@ -438,7 +438,7 @@ Graph build(
     internal::trim_heap();
 
     if (low_memory) {
-        internal::log_python(" - Recomputing minimizers for low-memory mode...");
+        log_python(" - Recomputing minimizers for low-memory mode...");
         graph.nodes.kmers = internal::recompute_kmers(
             assembly_paths,
             kmerlen,
@@ -451,7 +451,7 @@ Graph build(
     }
     internal::trim_heap();
 
-    internal::log_python(" - Building assembly-to-node index...");
+    log_python(" - Building assembly-to-node index...");
     internal::build_assembly_nodes(graph, pool);
     internal::trim_heap();
 

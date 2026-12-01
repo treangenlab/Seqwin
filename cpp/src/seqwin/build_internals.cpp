@@ -507,7 +507,7 @@ std::pair<Graph, KmerMaps> merge_worker_graphs(
         };
     }
 
-    log_python(" - Merging from " + std::to_string(graphs.size()) + " workers...");
+    log_python(" - Merging from ", graphs.size(), " workers...");
 
     // Record index offsets in by worker
     std::vector<std::uint32_t> worker_record_offsets(graphs.size());

@@ -242,7 +242,7 @@ def _get_paths_txt(paths_txt: Path) -> list[Path]:
         list[Path]: Paths to assembly files.
     """
     paths = load_paths_txt(paths_txt)
-    logger.info(f'Found {len(paths)} assemblies from {paths_txt}')
+    logger.info(f'Found {len(paths):,} assemblies from {paths_txt}')
     return paths
 
 
@@ -267,7 +267,7 @@ def _get_paths_dir(input_dir: Path) -> list[Path]:
             else:
                 logger.warning(f'- Skipped unsupported file {p}')
 
-    logger.info(f'Found {len(paths)} assemblies from {input_dir}')
+    logger.info(f'Found {len(paths):,} assemblies from {input_dir}')
     return paths
 
 
@@ -367,8 +367,8 @@ def get_assemblies(config: Config, state: RunState) -> Assemblies:
     is_targets = [True] * len(tar_paths) + [False] * len(neg_paths)
     assemblies = Assemblies(paths, is_targets)
     logger.info(
-        (f'Loaded {len(tar_paths)} target assemblies and {len(neg_paths)} '
-        f'non-target assemblies, {len(assemblies)} in total.')
+        (f'Loaded {len(tar_paths):,} target assemblies and {len(neg_paths):,} '
+        f'non-target assemblies, {len(assemblies):,} in total.')
     )
 
     # save assemblies as csv

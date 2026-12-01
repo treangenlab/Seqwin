@@ -37,14 +37,9 @@ void calculate_thresholds(
                 "min_nodes exceeds max_nodes. Try decreasing min_len or increasing max_len or max_nodes_cap"
             );
         }
-        internal::log_python(
-            " - Subgraph size range: [" + std::to_string(min_nodes) +
-            ", " + std::to_string(*max_nodes) + "] nodes"
-        );
+        log_python(" - Subgraph size range: [", min_nodes, ", ", *max_nodes, "] nodes");
     } else {
-        internal::log_python(
-            " - Subgraph size range: at least " + std::to_string(min_nodes) + " nodes (no upper limit)"
-        );
+        log_python(" - Subgraph size range: at least ", min_nodes, " nodes (no upper limit)");
     }
 
     results.edge_weight_th = edge_weight_th;
@@ -144,7 +139,7 @@ QueryResults query(
     );
     internal::ThreadPool pool(config.n_cpu);
 
-    internal::log_python(" - Calculating target prevalence of graph nodes...");
+    log_python(" - Calculating target prevalence of graph nodes...");
     auto target_prevalences = internal::calculate_target_prevalences(
         graph.nodes.prevalences,
         graph.assembly_nodes,
@@ -155,7 +150,7 @@ QueryResults query(
         pool
     );
 
-    internal::log_python(" - Pruning graph and determining prevalence thresholds...");
+    log_python(" - Pruning graph and determining prevalence thresholds...");
     auto graph_topology = internal::prune_graph(
         graph.edges,
         graph.nodes.prevalences,
@@ -175,24 +170,18 @@ QueryResults query(
         config.neg_rank,
         config.n_neg_th
     );
-    internal::log_python(
-        " - Retained " + std::to_string(results.edges.size()) +
-        " of " + std::to_string(graph.edges.size()) + " edges"
+    log_python(" - Retained ", results.edges.size(), " of ", graph.edges.size(), " edges");
+    log_python(" - Retained ", results.nodes.size(), " of ", graph.nodes.prevalences.size(), " nodes");
+    log_python(
+        " - Target prevalence threshold: ", results.n_tar_th,
+        config.n_tar_th.has_value() ? " (user-specified)" : " (estimated)"
     );
-    internal::log_python(
-        " - Retained " + std::to_string(results.nodes.size()) +
-        " of " + std::to_string(graph.nodes.prevalences.size()) + " nodes"
-    );
-    internal::log_python(
-        " - Target prevalence threshold: " + std::to_string(results.n_tar_th) +
-        (config.n_tar_th.has_value() ? " (user-specified)" : " (estimated)")
-    );
-    internal::log_python(
-        " - Non-target prevalence threshold: " + std::to_string(results.n_neg_th) +
-        (config.n_neg_th.has_value() ? " (user-specified)" : " (estimated)")
+    log_python(
+        " - Non-target prevalence threshold: ", results.n_neg_th,
+        config.n_neg_th.has_value() ? " (user-specified)" : " (estimated)"
     );
 
-    internal::log_python(" - Growing subgraphs...");
+    log_python(" - Growing subgraphs...");
     internal::grow_subgraphs(
         graph_topology,
         results.nodes,
@@ -210,9 +199,9 @@ QueryResults query(
             "or reducing the minimum signature length"
         );
     }
-    internal::log_python(" - Found " + std::to_string(results.subgraphs.size()) + " subgraphs");
+    log_python(" - Found ", results.subgraphs.size(), " subgraphs");
 
-    internal::log_python(" - Finding a representative for each subgraph...");
+    log_python(" - Finding a representative for each subgraph...");
     results.signatures = internal::extract_signatures(
         results.subgraphs,
         graph.nodes.kmers,

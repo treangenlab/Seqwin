@@ -208,7 +208,7 @@ def download_taxon(
                 'Consider deleting it and try again'),
                 from_e=e
             )
-        logger.info(f' - Found {len(assembly_paths)} genome assemblies.')
+        logger.info(f' - Found {len(assembly_paths):,} genome assemblies.')
         return assembly_paths
 
     # search taxon id and name
@@ -309,7 +309,7 @@ def download_taxon(
 
     # get the file path of each assembly
     assembly_paths = get_assembly_paths(tax_dir)
-    logger.info(f' - Downloaded {len(assembly_paths)} genome assemblies for NCBI Taxonomy ID {tax_id}.')
+    logger.info(f' - Downloaded {len(assembly_paths):,} genome assemblies for NCBI Taxonomy ID {tax_id}.')
 
     return assembly_paths
 
@@ -376,7 +376,7 @@ def _blast_batch(
         '-outfmt', outfmt, # output in tsv format with specified columns
         '-max_hsps', _MAX_HSPS, # maximum number of HSPs per subject sequence to save for each query
         '-max_target_seqs', _MAX_TARGET_SEQS, # maximum number of aligned sequences to keep
-        '-num_threads', n_cpu
+        '-num_threads', str(n_cpu)
     ]
     if taxids is not None:
         args += ['-taxids', taxids]
@@ -392,7 +392,7 @@ def _blast_batch(
     def records():
         for row in csv.reader(StringIO(blast_out), delimiter='\t'):
             if len(row) != len(dtype.names):
-                log_and_raise(ValueError, f'Expected {len(dtype.names)} BLAST fields, got {len(row)}')
+                log_and_raise(ValueError, f'Expected {len(dtype.names):,} BLAST fields, got {len(row):,}')
             yield tuple(row)
     return np.fromiter(records(), dtype=dtype)
 
@@ -455,20 +455,24 @@ def blast(
         taxids = ','.join(map(str, taxids))
     if neg_taxids is not None:
         neg_taxids = ','.join(map(str, neg_taxids))
-    n_cpu = str(n_cpu)
 
     # run blast on batches of sequences
-    logger.info(f' - Running blastn on {len(seq_list)} sequences, with batch size of {batch_size} (threads={n_cpu})...')
+    logger.info(f' - Running blastn on {len(seq_list):,} sequences, with batch size of {batch_size:,} (threads={n_cpu:,})...')
     batch_start = 0
     blast_out = list()
     while batch_start < tot_seq:
-        logger.info(f' - {batch_start}/{tot_seq}')
+        logger.info(f' - {batch_start:,}/{tot_seq:,}')
         batch_stop = batch_start + batch_size
         blast_out.append(_blast_batch(
             seq_idx[batch_start: batch_stop],
             seq_list[batch_start: batch_stop],
-            db, task, columns, outfmt,
-            taxids, neg_taxids, n_cpu
+            db,
+            task,
+            columns,
+            outfmt,
+            taxids,
+            neg_taxids,
+            n_cpu
         ))
         batch_start = batch_stop
 
