@@ -18,13 +18,13 @@ __author__ = 'Michael X. Wang'
 __license__ = 'GPL 3.0'
 
 import logging, pickle
-from time import time
+from time import perf_counter
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-from .core import Graph, FilteredGraph, Signature
-from .core._native import _filter_native
+from .core import Graph, QueryResults, Signature
+from .core._native import _query_native
 from .assemblies import Assemblies, get_assemblies
 from .evaluation import SignatureMetrics, eval_signatures_seqwin
 from .utils import print_time_delta, overwrite_warning, overwrite_error, mkdir, file_to_write
@@ -32,12 +32,12 @@ from .config import Config, RunState, config_logger, HAS_BLAST, WORKINGDIR
 
 
 def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
-    """Build the raw (unscored) minimizer graph.
+    """Build the minimizer graph.
     """
-    logger.info(f'Building minimizer graph from {len(assemblies)} assemblies...')
+    logger.info(f'Building minimizer graph from {len(assemblies):,} assemblies...')
     if config.low_memory:
-        logger.warning(' - Low-memory mode is enabled; graph construction may take longer')
-    tik = time()
+        logger.warning('- Low-memory mode is enabled; graph construction may take longer')
+    tik = perf_counter()
 
     graph = Graph(
         assembly_paths=assemblies.paths,
@@ -47,28 +47,28 @@ def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
         low_memory=config.low_memory,
     )
 
-    logger.info(f' - Found {len(graph.nodes.kmers)} minimizers')
-    logger.info(f' - Found {len(graph.nodes)} nodes (unique minimizers)')
-    logger.info(f' - Found {len(graph.edges)} weighted edges')
+    logger.info(f'- Found {len(graph.nodes.kmers):,} minimizers')
+    logger.info(f'- Found {len(graph.nodes):,} nodes (unique minimizers)')
+    logger.info(f'- Found {len(graph.edges):,} weighted edges')
 
-    print_time_delta(time()-tik)
+    print_time_delta(perf_counter() - tik)
     return graph
 
 
-def _filter_graph(
+def _query_graph(
     graph: Graph, assemblies: Assemblies, config: Config, state: RunState
-) -> tuple[FilteredGraph, list[Signature]]:
-    """Filter the minimizer graph and extract signatures from subgraphs.
+) -> QueryResults:
+    """Query the minimizer graph for target-specific signatures.
     """
-    logger.info('Filtering minimizer graph...')
-    tik = time()
+    logger.info('Querying minimizer graph...')
+    tik = perf_counter()
 
     fasta_path = state.working_dir / WORKINGDIR.signatures_fasta
     csv_path = state.working_dir / WORKINGDIR.signatures_csv
     file_to_write(fasta_path, config.overwrite)
     file_to_write(csv_path, config.overwrite)
 
-    filtered, signatures = _filter_native(
+    results = _query_native(
         graph=graph,
         assembly_paths=assemblies.paths,
         is_targets=assemblies.is_targets,
@@ -78,7 +78,7 @@ def _filter_graph(
         neg_rank=config.neg_rank,
         min_len=config.min_len,
         max_len=config.max_len,
-        edge_w_th_mul=config.edge_w_th_mul,
+        edge_weight_th_mul=config.edge_weight_th_mul,
         n_tar_th=config.n_tar_th,
         n_neg_th=config.n_neg_th,
         min_nodes_floor=config.min_nodes_floor,
@@ -89,29 +89,28 @@ def _filter_graph(
         csv_path=str(csv_path),
     )
 
-    print_time_delta(time() - tik)
-    return filtered, signatures
+    print_time_delta(perf_counter() - tik)
+    return results
 
 
-class Seqwin(object):
+class Seqwin:
     """Seqwin run instance.
 
     Attributes:
         config (Config): See `Config` in `config.py`.
         state (RunState): See `RunState` in `config.py`.
         assemblies (Assemblies): See `Assemblies` in `assemblies.py`.
-        filtered (FilteredGraph | None): Filtered minimizer graph.
-        signatures (tuple[Signature] | None): Extracted signatures.
-        metrics (tuple[SignatureMetrics] | None): Evaluation metrics parallel to `signatures`.
+        results (QueryResults | None): Results of the minimizer graph query.
+        signatures (tuple[Signature, ...] | None): Candidate signatures.
+        metrics (tuple[SignatureMetrics, ...] | None): Evaluation metrics parallel to `signatures`.
     """
     __module__ = 'seqwin'
 
-    __slots__ = ('config', 'state', 'assemblies', 'filtered', 'signatures', 'metrics')
+    __slots__ = ('config', 'state', 'assemblies', 'results', 'metrics')
     config: Config
     state: RunState
     assemblies: Assemblies
-    filtered: FilteredGraph | None
-    signatures: tuple[Signature, ...] | None
+    results: QueryResults | None
     metrics: tuple[SignatureMetrics, ...] | None
 
     def __init__(self, config: Config) -> None:
@@ -164,12 +163,17 @@ class Seqwin(object):
         self.config = config
         self.state = RunState(working_dir=working_dir)
         self.assemblies = get_assemblies(config, self.state)
-        self.filtered = None
-        self.signatures = None
+        self.results = None
         self.metrics = None
 
+    @property
+    def signatures(self) -> tuple[Signature, ...] | None:
+        """Candidate signatures.
+        """
+        return self.results.signatures if self.results is not None else None
+
     def run(self) -> None:
-        """Build and filter the minimizer graph, then extract candidate signatures.
+        """Build the minimizer graph and query it for candidate signatures.
         """
         config = self.config
         state = self.state
@@ -184,11 +188,10 @@ class Seqwin(object):
             graph_path = working_dir / WORKINGDIR.graph
             mkdir(graph_path, overwrite=overwrite, verbose=overwrite)
             graph.save(graph_path)
-            logger.info(f'Raw minimizer graph saved as {graph_path}')
+            logger.info(f'Minimizer graph saved as {graph_path}')
 
-        filtered, signatures = _filter_graph(graph, assemblies, config, state)
-        self.filtered = filtered
-        self.signatures = tuple(signatures)
+        self.results = _query_graph(graph, assemblies, config, state)
+        del graph
 
         if config.run_blast and HAS_BLAST:
             logger.info('Evaluating signatures with BLAST...')
@@ -202,21 +205,22 @@ class Seqwin(object):
                 working_dir / WORKINGDIR.signatures_fasta,
                 working_dir / WORKINGDIR.signatures_csv,
                 blastdb,
-                filtered.total_tar,
-                filtered.total_neg,
+                self.results.total_tar,
+                self.results.total_neg,
                 config.n_cpu,
             )
             self.metrics = tuple(metrics)
         elif config.run_blast:
             logger.error('NCBI BLAST+ is not installed. Signature evaluation is skipped.')
         else:
-            logger.warning('Signature evaluation is turned off, skip running BLAST')
+            logger.info('Signature evaluation is turned off, skip running BLAST')
 
         if config.save_pickle:
             results_path = working_dir / WORKINGDIR.results
             file_to_write(results_path, overwrite)
-            results_path.write_bytes(pickle.dumps(self, protocol=5))
-            logger.info(f'Run instance (includes all run data) saved as {results_path}')
+            with results_path.open('wb') as f:
+                pickle.dump(self, f, protocol=5)
+            logger.info(f'Run instance saved as {results_path}')
 
 
 def run(config: Config) -> Seqwin:
@@ -245,4 +249,5 @@ def load(path: str | Path) -> Seqwin:
     """
     if isinstance(path, str):
         path = Path(path)
-    return pickle.loads(path.read_bytes())
+    with path.open('rb') as f:
+        return pickle.load(f)

@@ -197,14 +197,17 @@ class Graph:
         """
         ...
 
-class FilteredGraph:
-    """Includes filtered graph arrays, subgraphs, and calculated values.
+class QueryResults:
+    """Results of querying the minimizer graph for a target group.
 
-    Filtered nodes and edges follow their original order.
+    Includes retained nodes and edges, generated subgraphs, extracted signatures,
+    assembly group sizes, and query thresholds.
+
+    Retained nodes and edges follow their original order.
     """
     @property
     def nodes(self) -> NDArray[np.void]:
-        """Nodes retained by edge filtering.
+        """Nodes that are endpoints of at least one retained edge.
             - 'idx' (uintp): Node index in the original graph.
             - 'n_tar' (uint32): Target prevalence (number of target assemblies containing this node's k-mer).
             - 'n_neg' (uint32): Non-target prevalence (number of non-target assemblies containing this node's k-mer).
@@ -217,6 +220,14 @@ class FilteredGraph:
     @property
     def subgraphs(self) -> list[list[int]]:
         """Subgraphs represented by node indices of the original graph."""
+        ...
+    @property
+    def signatures(self) -> tuple[Signature, ...]:
+        """Valid signatures extracted from the subgraphs, in subgraph order.
+
+        Not every subgraph yields a valid signature.
+        `Signature.subgraph_idx` identifies the corresponding subgraph.
+        """
         ...
     @property
     def total_tar(self) -> int:
@@ -284,10 +295,10 @@ class Signature:
     """A signature is extracted from a subgraph, represented by a
     consecutive k-mer run (a.k.a. the representative) found in target assemblies.
 
-    Forward and reversed k-mer orders are treated as the same canonical ordering.
-
-    The nucleotide sequence of the signature is fetched from the first target assembly
-    containing the representative.
+    Each target assembly contributes its longest run of subgraph k-mers.
+    Forward and reversed orders count toward the same canonical order.
+    The representative maximizes the number of k-mers times the number of supporting target assemblies.
+    Its sequence comes from the first k-mer run in the more frequent orientation.
     """
     @property
     def subgraph_idx(self) -> int:
@@ -299,14 +310,14 @@ class Signature:
         ...
     @property
     def n_tar(self) -> int:
-        """Number of target assemblies containing the representative."""
+        """Number of target assemblies whose longest run matches the representative."""
         ...
 
 def read_fasta(path: str | Path) -> list[FastaRecord]:
     """Read records from a plain-text or gzip-compressed FASTA file."""
     ...
 
-def _filter_native(
+def _query_native(
     graph: Graph,
     assembly_paths: Sequence[str | Path] | AssemblyPaths,
     is_targets: NDArray[np.bool_],
@@ -316,7 +327,7 @@ def _filter_native(
     neg_rank: float,
     min_len: int,
     max_len: int | None,
-    edge_w_th_mul: float,
+    edge_weight_th_mul: float,
     n_tar_th: int | None,
     n_neg_th: int | None,
     min_nodes_floor: int,
@@ -325,9 +336,5 @@ def _filter_native(
     n_cpu: int = 1,
     fasta_path: str | None = None,
     csv_path: str | None = None,
-) -> tuple[
-    FilteredGraph,
-    list[Signature],
-]:
-    """Filter the minimizer graph and extract signatures from subgraphs."""
+) -> QueryResults:
     ...

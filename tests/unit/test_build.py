@@ -5,7 +5,7 @@ import pytest
 
 from seqwin.core import Graph
 
-from _filter_helpers import KMER_DTYPE, _arrays, _graph
+from _query_helpers import KMER_DTYPE, _arrays, _graph
 
 
 def _small_graph(targets_dir: Path, non_targets_dir: Path) -> Graph:
@@ -295,7 +295,7 @@ def test_empty_graph_round_trip(tmp_path):
     ('offsets', np.array([0], dtype=np.uintp), ValueError, 'n_nodes'),
 ))
 def test_graph_rejects_unsafe_array_metadata(name, array, exception, message):
-    from _filter_helpers import _inputs
+    from _query_helpers import _inputs
 
     kmers, offsets, prevalences, edges, record_offsets, _ = _inputs()
     arrays = dict(

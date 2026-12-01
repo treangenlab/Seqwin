@@ -2,13 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "seqwin/filter.hpp"
+#include "seqwin/query.hpp"
 #include "seqwin/graph_view.hpp"
 #include "utils/thread_pool.hpp"
 
@@ -21,16 +22,16 @@ namespace seqwin::internal {
  * the narrowest safe counter type. Derive target prevalence from total
  * and non-target prevalence when necessary.
  */
-class TargetCounts {
+class TargetPrevalences {
 public:
     template <typename Counter>
-    TargetCounts(
+    TargetPrevalences(
         NoInitArray<Counter>&& counts,
-        bool counts_targets,
+        bool count_targets,
         ArrayView<std::uint32_t> prevalences
     )
         : counts_(std::move(counts))
-        , counts_targets_(counts_targets)
+        , count_targets_(count_targets)
         , prevalences_(prevalences)
     {}
 
@@ -44,7 +45,7 @@ public:
     void with(Fn&& fn) const {
         std::visit(
             [&](const auto& counts) {
-                if (counts_targets_) {
+                if (count_targets_) {
                     fn([&](std::size_t node_idx) -> std::size_t {
                         return counts[node_idx];
                     });
@@ -72,7 +73,7 @@ private:
         NoInitArray<std::uint16_t>,
         NoInitArray<std::uint32_t>
     > counts_;
-    bool counts_targets_;
+    bool count_targets_;
     ArrayView<std::uint32_t> prevalences_;
 };
 
@@ -106,13 +107,13 @@ public:
         return offsets_.empty() ? 0 : offsets_.size() - 1;
     }
 
-    ArrayView<std::size_t> neighbors(std::size_t node_index) const {
+    ArrayView<std::size_t> neighbors(std::size_t node_idx) const {
         if (neighbors_.empty()) {
             return {nullptr, 0};
         }
         return {
-            neighbors_.data() + offsets_[node_index],
-            offsets_[node_index + 1] - offsets_[node_index]
+            neighbors_.data() + offsets_[node_idx],
+            offsets_[node_idx + 1] - offsets_[node_idx]
         };
     }
 
@@ -132,7 +133,7 @@ private:
  * Count nodes in the smaller assembly group using the narrowest safe
  * counter type to reduce memory usage.
  */
-TargetCounts count_target_nodes(
+TargetPrevalences calculate_target_prevalences(
     ArrayView<std::uint32_t> prevalences,
     ArrayView<std::size_t> assembly_nodes,
     ArrayView<std::size_t> node_offsets,
@@ -143,27 +144,33 @@ TargetCounts count_target_nodes(
 );
 
 /**
- * @brief Filter edges, determine the target prevalence threshold,
- * and construct CSR adjacency lists.
+ * @brief Prune edges, determine the target prevalence threshold, and construct CSR
+ * adjacency lists.
  *
- * An edge is retained only if its weight and the target prevalence
- * of at least one endpoint exceed `edge_weight_th`.
+ * An edge is retained only if its weight and the target prevalence of at least one
+ * endpoint exceed `edge_weight_th`.
  *
- * If `n_tar_th` is not provided, interpolate between the mean target
- * presence of retained nodes and `total_tar`, using `tar_weight`.
+ * If `n_tar_th` is not provided, interpolate between the mean target presence of
+ * retained nodes and `total_tar`, using `tar_weight`.
  *
- * Retained nodes, edges, and the threshold are stored in `filtered`.
+ * The mean is taken over k-mer presences in target assemblies rather than unique graph
+ * nodes. A node with target prevalence `n_tar` contributes `n_tar` presences, each with
+ * a value of `n_tar`. Repeated occurrences within an assembly are counted only once.
+ *
+ * See Section 2.4 of the Seqwin publication for the statistical motivation.
+ *
+ * Retained nodes, edges, and the threshold are stored in `results`.
  */
 GraphTopology prune_graph(
-    ArrayView<std::uint32_t> prevalences,
     ArrayView<Edge> edges,
-    const TargetCounts& target_counts,
+    ArrayView<std::uint32_t> prevalences,
+    const TargetPrevalences& target_prevalences,
     std::size_t total_tar,
     std::size_t total_neg,
     double edge_weight_th,
     double tar_weight,
     std::optional<std::size_t> n_tar_th,
-    FilteredGraph& filtered,
+    QueryResults& results,
     ThreadPool& pool
 );
 
@@ -175,17 +182,17 @@ GraphTopology prune_graph(
  *
  * A node is accepted only if it keeps the subgraph's mean prevalences within the limits.
  *
- * Subgraphs satisfying the size limits are stored in `filtered`.
+ * Subgraphs satisfying the size limits are stored in `results`.
  */
 void grow_subgraphs(
     const GraphTopology& graph,
-    const NoInitArray<FilteredNode>& nodes,
+    const NoInitArray<RetainedNode>& nodes,
     std::size_t total_tar,
     std::int64_t n_tar_th,
     std::int64_t n_neg_th,
     std::size_t min_nodes,
     std::optional<std::size_t> max_nodes,
-    FilteredGraph& filtered
+    QueryResults& results
 );
 
 /**

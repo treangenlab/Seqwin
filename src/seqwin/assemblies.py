@@ -19,9 +19,10 @@ __license__ = 'GPL 3.0'
 import csv, gzip, logging, subprocess
 import multiprocessing as mp
 from pathlib import Path
-from time import time
+from time import perf_counter
 from collections import deque
 from collections.abc import Sequence
+from contextlib import suppress
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ class Assemblies:
             logger.info('Creating a BLAST database of all assemblies...')
             assembly_indices = np.arange(len(self))
             title = BLASTCONFIG.title_all
-        tik = time()
+        tik = perf_counter()
 
         # create a folder for BLAST
         mkdir(prefix, overwrite)
@@ -105,12 +106,20 @@ class Assemblies:
             '-dbtype', 'nucl',
             '-out', blastdb
         ]
-        proc = subprocess.Popen(
-            makeblastdb_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=False # use bytes
-        )
-
+        blast_log = prefix / WORKINGDIR.blast_log
+        proc = None
         try:
+            with blast_log.open('wb') as log_file:
+                log_file.write(f'{makeblastdb_args}\n'.encode())
+                log_file.flush()
+                proc = subprocess.Popen(
+                    makeblastdb_args,
+                    stdin=subprocess.PIPE,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    text=False # use bytes
+                )
+
             # keep only one prepared assembly per worker in memory and consume results in submission order
             jobs = iter(assembly_indices)
             n_workers = min(n_cpu, len(assembly_indices))
@@ -146,30 +155,24 @@ class Assemblies:
                             )
                         ))
 
-            proc.stdin.flush() # empty stdin but don't close the process
-            stdout, stderr = proc.communicate()
-            stdout, stderr = stdout.decode(), stderr.decode()
+            proc.stdin.close()
+            proc.wait()
         except BaseException:
-            if proc.poll() is None:
-                proc.terminate()
-            try:
-                proc.communicate()
-            except BaseException:
-                pass # preserve the original preprocessing or pipe exception
+            if proc is not None:
+                with suppress(BaseException):
+                    if proc.poll() is None:
+                        proc.terminate()
+                with suppress(BaseException):
+                    proc.stdin.close()
+                with suppress(BaseException):
+                    proc.wait()
             raise
 
-        # save command, stdout and stderr
-        blast_log = prefix / WORKINGDIR.blast_log
-        blast_log.write_text('\n'.join((
-            str(makeblastdb_args),
-            stdout,
-            stderr
-        )))
         if proc.returncode != 0:
             log_and_raise(RuntimeError, msg=f'Failed to create the BLAST database. For details, please check {blast_log}')
 
-        logger.info(f' - BLAST database created: {blastdb}')
-        print_time_delta(time()-tik)
+        logger.info(f'- BLAST database created: {blastdb}')
+        print_time_delta(perf_counter() - tik)
         return blastdb
 
 
@@ -184,7 +187,7 @@ def _prepare_fasta(path: Path, assembly_idx: int, is_target: bool) -> bytes:
         bytes: Complete FASTA content with modified headers.
     """
     # read file content as bytes
-    if path.suffix == GZIP_EXT:
+    if path.suffix.lower() == GZIP_EXT:
         content = gzip.decompress(
             path.read_bytes()
         )
@@ -198,6 +201,8 @@ def _prepare_fasta(path: Path, assembly_idx: int, is_target: bool) -> bytes:
     content = content.replace(b'\n>', b'\n' + mod_str) # faster than re.sub()
     if content.startswith(b'>'):
         content = mod_str + content[1:]
+    if content and not content.endswith(b'\n'):
+        content += b'\n'
     return content
 
 
@@ -242,7 +247,7 @@ def _get_paths_txt(paths_txt: Path) -> list[Path]:
         list[Path]: Paths to assembly files.
     """
     paths = load_paths_txt(paths_txt)
-    logger.info(f'Found {len(paths)} assemblies from {paths_txt}')
+    logger.info(f'Found {len(paths):,} assemblies from {paths_txt}')
     return paths
 
 
@@ -267,7 +272,7 @@ def _get_paths_dir(input_dir: Path) -> list[Path]:
             else:
                 logger.warning(f'- Skipped unsupported file {p}')
 
-    logger.info(f'Found {len(paths)} assemblies from {input_dir}')
+    logger.info(f'Found {len(paths):,} assemblies from {input_dir}')
     return paths
 
 
@@ -367,8 +372,8 @@ def get_assemblies(config: Config, state: RunState) -> Assemblies:
     is_targets = [True] * len(tar_paths) + [False] * len(neg_paths)
     assemblies = Assemblies(paths, is_targets)
     logger.info(
-        (f'Loaded {len(tar_paths)} target assemblies and {len(neg_paths)} '
-        f'non-target assemblies, {len(assemblies)} in total.')
+        (f'Loaded {len(tar_paths):,} target assemblies and {len(neg_paths):,} '
+        f'non-target assemblies, {len(assemblies):,} in total.')
     )
 
     # save assemblies as csv

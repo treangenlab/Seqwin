@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "seqwin/graph_view.hpp"
@@ -18,16 +17,16 @@ namespace seqwin {
 using Subgraph = std::vector<std::size_t>;
 
 /**
- * @brief Part of Seqwin configurations.
+ * @brief See the Python `Config` class for individual parameter descriptions.
  */
-struct FilterConfig {
+struct QueryConfig {
     std::size_t kmerlen;
     std::size_t windowsize;
     double tar_weight;
     double neg_rank;
     std::size_t min_len;
     std::optional<std::size_t> max_len;
-    double edge_w_th_mul;
+    double edge_weight_th_mul;
     std::optional<std::size_t> n_tar_th;
     std::optional<std::size_t> n_neg_th;
     std::size_t min_nodes_floor;
@@ -39,9 +38,11 @@ struct FilterConfig {
 };
 
 /**
- * @brief Graph node retained by edge filtering.
+ * @brief Graph node retained by edge pruning.
+ *
+ * A node is retained if it is an endpoint of at least one retained edge.
  */
-struct FilteredNode {
+struct RetainedNode {
     /** Node index in the original graph. */
     std::size_t idx;
     /** Target prevalence (number of target assemblies containing this node's k-mer). */
@@ -51,17 +52,27 @@ struct FilteredNode {
 };
 
 /**
- * @brief Includes filtered graph arrays, subgraphs, and calculated values.
+ * @brief Results of querying the k-mer graph for a target group.
  *
- * Filtered nodes and edges follow their original order.
+ * Includes retained nodes and edges, generated subgraphs, extracted signatures,
+ * assembly group sizes, and query thresholds.
+ *
+ * Retained nodes and edges follow their original order.
  */
-struct FilteredGraph {
-    /** Nodes retained by edge filtering. */
-    NoInitArray<FilteredNode> nodes;
+struct QueryResults {
+    /** Nodes that are endpoints of at least one retained edge. */
+    NoInitArray<RetainedNode> nodes;
     /** Edges with sufficient weight and target prevalence at either endpoint. */
     std::vector<Edge> edges;
     /** Subgraphs represented by node indices of the original graph. */
     std::vector<Subgraph> subgraphs;
+    /**
+     * Valid signatures extracted from the subgraphs, in subgraph order.
+     *
+     * Not every subgraph yields a valid signature.
+     * `Signature::subgraph_idx` identifies the corresponding subgraph.
+     */
+    std::vector<Signature> signatures;
     /** Number of target assemblies. */
     std::size_t total_tar;
     /** Number of non-target assemblies. */
@@ -79,13 +90,13 @@ struct FilteredGraph {
 };
 
 /**
- * @brief Filter the k-mer graph and extract signatures from subgraphs.
+ * @brief Query the k-mer graph for target-specific signatures.
  */
-std::pair<FilteredGraph, std::vector<Signature>> filter(
+QueryResults query(
     const GraphView& graph,
     const std::vector<std::string>& assembly_paths,
     ArrayView<bool> is_targets,
-    const FilterConfig& config
+    const QueryConfig& config
 );
 
 } // namespace seqwin

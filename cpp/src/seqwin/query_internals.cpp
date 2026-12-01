@@ -1,4 +1,4 @@
-#include "seqwin/filter_internals.hpp"
+#include "seqwin/query_internals.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "seqwin/filter.hpp"
+#include "seqwin/query.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/logging.hpp"
 #include "utils/thread_pool.hpp"
@@ -25,7 +25,7 @@ namespace {
  * on sorted assembly node indices to count nodes within its assigned range.
  */
 template <typename Counter>
-TargetCounts build_target_counts(
+TargetPrevalences build_target_prevalences(
     ArrayView<std::uint32_t> prevalences,
     ArrayView<std::size_t> assembly_nodes,
     ArrayView<std::size_t> node_offsets,
@@ -34,46 +34,46 @@ TargetCounts build_target_counts(
     ThreadPool& pool
 ) {
     // Group consecutive assemblies in the selected group into index ranges
-    std::vector<std::pair<std::size_t, std::size_t>> assembly_ranges;
-    for (std::size_t i = 0; i < is_targets.size(); ++i) {
-        if (is_targets[i] == count_targets) {
-            if (assembly_ranges.empty() || assembly_ranges.back().second != i) {
-                assembly_ranges.emplace_back(i, i + 1);
+    std::vector<IndexRange<std::uint32_t>> group_ranges;
+    for (std::uint32_t assembly_idx = 0; assembly_idx < is_targets.size(); ++assembly_idx) {
+        if (is_targets[assembly_idx] == count_targets) {
+            if (group_ranges.empty() || group_ranges.back().stop != assembly_idx) {
+                group_ranges.push_back({assembly_idx, assembly_idx + 1});
             } else {
-                assembly_ranges.back().second = i + 1;
+                group_ranges.back().stop = assembly_idx + 1;
             }
         }
     }
     NoInitArray<Counter> counts(prevalences.size());
     pool.parallel_for_chunks(
-        prevalences.size(), [&](std::size_t start, std::size_t end, std::size_t
+        prevalences.size(), [&](std::size_t node_start, std::size_t node_stop, std::size_t
     ) {
         std::fill(
-            counts.begin() + start,
-            counts.begin() + end,
+            counts.begin() + node_start,
+            counts.begin() + node_stop,
             Counter{0}
         );
-        for (const auto& [begin, stop] : assembly_ranges) {
-            for (std::size_t assembly_idx = begin; assembly_idx < stop; ++assembly_idx) {
+        for (const auto& [start, stop] : group_ranges) {
+            for (std::size_t assembly_idx = start; assembly_idx < stop; ++assembly_idx) {
                 if (node_offsets[assembly_idx] == node_offsets[assembly_idx + 1]) {
                     continue;
                 }
-                const auto* assembly_start = assembly_nodes.data() + node_offsets[assembly_idx];
-                const auto* assembly_end = assembly_nodes.data() + node_offsets[assembly_idx + 1];
-                const auto* first = std::lower_bound(assembly_start, assembly_end, start);
-                const auto* last = std::lower_bound(first, assembly_end, end);
-                for (auto it = first; it != last; ++it) {
-                    ++counts[*it];
+                const auto* begin = assembly_nodes.data() + node_offsets[assembly_idx];
+                const auto* end = assembly_nodes.data() + node_offsets[assembly_idx + 1];
+                const auto* worker_begin = std::lower_bound(begin, end, node_start);
+                const auto* worker_end = std::lower_bound(worker_begin, end, node_stop);
+                for (const auto* node = worker_begin; node != worker_end; ++node) {
+                    ++counts[*node];
                 }
             }
         }
     });
-    return TargetCounts(std::move(counts), count_targets, prevalences);
+    return TargetPrevalences(std::move(counts), count_targets, prevalences);
 }
 
 } // namespace
 
-TargetCounts count_target_nodes(
+TargetPrevalences calculate_target_prevalences(
     ArrayView<std::uint32_t> prevalences,
     ArrayView<std::size_t> assembly_nodes,
     ArrayView<std::size_t> node_offsets,
@@ -84,32 +84,32 @@ TargetCounts count_target_nodes(
 ) {
     // The smaller assembly group is counted using the narrowest safe counter type
     const bool count_targets = total_tar <= total_neg;
-    const std::size_t counted_assemblies = count_targets ? total_tar : total_neg;
-    if (counted_assemblies <= std::numeric_limits<std::uint8_t>::max()) {
-        return build_target_counts<std::uint8_t>(
+    const std::size_t group_size = count_targets ? total_tar : total_neg;
+    if (group_size <= std::numeric_limits<std::uint8_t>::max()) {
+        return build_target_prevalences<std::uint8_t>(
             prevalences, assembly_nodes, node_offsets, is_targets, count_targets, pool
         );
     }
-    if (counted_assemblies <= std::numeric_limits<std::uint16_t>::max()) {
-        return build_target_counts<std::uint16_t>(
+    if (group_size <= std::numeric_limits<std::uint16_t>::max()) {
+        return build_target_prevalences<std::uint16_t>(
             prevalences, assembly_nodes, node_offsets, is_targets, count_targets, pool
         );
     }
-    return build_target_counts<std::uint32_t>(
+    return build_target_prevalences<std::uint32_t>(
         prevalences, assembly_nodes, node_offsets, is_targets, count_targets, pool
     );
 }
 
 GraphTopology prune_graph(
-    ArrayView<std::uint32_t> prevalences,
     ArrayView<Edge> edges,
-    const TargetCounts& target_counts,
+    ArrayView<std::uint32_t> prevalences,
+    const TargetPrevalences& target_prevalences,
     std::size_t total_tar,
     std::size_t total_neg,
     double edge_weight_th,
     double tar_weight,
     std::optional<std::size_t> n_tar_th,
-    FilteredGraph& filtered,
+    QueryResults& results,
     ThreadPool& pool
 ) {
     // One endpoint occurrence of a retained edge
@@ -123,14 +123,14 @@ GraphTopology prune_graph(
     };
 
     // Scan the prefix of edges (sorted by weight)
-    // // Keep edges with sufficient weight and target prevalence
-    filtered.edges.clear();
-    const std::size_t th = edge_weight_th;
+    // Keep edges with sufficient weight and target prevalence
+    results.edges.clear();
+    // Weights and prevalences should be strictly greater than edge_weight_th
+    const std::size_t th = static_cast<std::size_t>(edge_weight_th);
     // Store each retained edge as two endpoint records
     std::vector<Endpoint> endpoints;
-    target_counts.with([&](const auto& n_tar_at) {
-        for (std::size_t i = 0; i < edges.size(); ++i) {
-            const auto& edge = edges[i];
+    target_prevalences.with([&](const auto& n_tar_at) {
+        for (const auto& edge : edges) {
             if (edge.weight <= th) {
                 break;
             }
@@ -138,8 +138,8 @@ GraphTopology prune_graph(
                 throw std::invalid_argument("Edge endpoint does not correspond to a node");
             }
             if (n_tar_at(edge.first) > th || n_tar_at(edge.second) > th) {
-                const auto n_retained = filtered.edges.size();
-                filtered.edges.push_back(edge);
+                const auto n_retained = results.edges.size();
+                results.edges.push_back(edge);
                 endpoints.push_back({edge.first, n_retained * 2});
                 endpoints.push_back({edge.second, n_retained * 2 + 1});
             }
@@ -166,44 +166,47 @@ GraphTopology prune_graph(
     pool.parallel_for(endpoints.size(), [&](std::size_t i) {
         neighbors[i] = node_indices[endpoints[i].idx ^ 1];
     });
+    node_indices.reset();
 
-    // Populate FilteredGraph::nodes and calculate n_tar_th
+    // Populate QueryResults::nodes and calculate n_tar_th
     std::size_t sum_n_tar = 0;
     double sum_presence = 0.0;
-    filtered.nodes = NoInitArray<FilteredNode>(offsets.size() - 1);
-    target_counts.with([&](const auto& n_tar_at) {
-        for (std::size_t i = 0; i < filtered.nodes.size(); ++i) {
+    results.nodes = NoInitArray<RetainedNode>(offsets.size() - 1);
+    target_prevalences.with([&](const auto& n_tar_at) {
+        for (std::size_t i = 0; i < results.nodes.size(); ++i) {
             const auto node_idx = endpoints[offsets[i]].node;
             const std::size_t n_tar = n_tar_at(node_idx);
             const auto prevalence = prevalences[node_idx];
             if (n_tar > prevalence || n_tar > total_tar) {
-                throw std::invalid_argument("Filtered node n_tar is invalid");
+                throw std::invalid_argument("Retained node n_tar is invalid");
             }
             const std::size_t n_neg = prevalence - n_tar;
             if (n_neg > total_neg) {
-                throw std::invalid_argument("Filtered node n_neg exceeds total_neg");
+                throw std::invalid_argument("Retained node n_neg exceeds total_neg");
             }
-            filtered.nodes[i] = FilteredNode{
+            results.nodes[i] = RetainedNode{
                 node_idx,
                 static_cast<std::uint32_t>(n_tar),
                 static_cast<std::uint32_t>(n_neg)
             };
             if (!n_tar_th) {
                 sum_n_tar += n_tar;
+                // Each of the n_tar presences contributes n_tar to the sum
                 sum_presence += n_tar * n_tar;
             }
         }
     });
+    std::vector<Endpoint>().swap(endpoints);
 
     if (n_tar_th) {
-        filtered.n_tar_th = *n_tar_th;
+        results.n_tar_th = *n_tar_th;
     } else if (sum_n_tar == 0) {
-        filtered.n_tar_th = 0;
+        results.n_tar_th = 0;
     } else {
         const double mean_presence = sum_presence / sum_n_tar;
         const double total = total_tar;
         const double threshold = (1.0 - tar_weight) * mean_presence + tar_weight * total;
-        filtered.n_tar_th = static_cast<std::size_t>(
+        results.n_tar_th = static_cast<std::size_t>(
             std::clamp(std::ceil(threshold), 0.0, total)
         );
     }
@@ -216,13 +219,13 @@ GraphTopology prune_graph(
 
 void grow_subgraphs(
     const GraphTopology& graph,
-    const NoInitArray<FilteredNode>& nodes,
+    const NoInitArray<RetainedNode>& nodes,
     std::size_t total_tar,
     std::int64_t n_tar_th,
     std::int64_t n_neg_th,
     std::size_t min_nodes,
     std::optional<std::size_t> max_nodes,
-    FilteredGraph& filtered
+    QueryResults& results
 ) {
     struct FrontierNode {
         double max_score;
@@ -236,11 +239,11 @@ void grow_subgraphs(
     // Reuse heap storage across seeds
     std::vector<FrontierNode> frontier;
 
-    // Nodes encountered in the current seed expansion are labeled with seed_i
+    // Nodes encountered in the current seed expansion are labeled with seed_epoch
     // Nodes accepted in any of the subgraphs are labeled with used
     std::vector<std::uint16_t> seen(nodes.size(), 0);
-    // Identifier for the current seed, which may wrap around on overflow
-    std::uint16_t seed_i = 0;
+    // Epoch for the current seed expansion, reset before reaching used
+    std::uint16_t seed_epoch = 0;
     constexpr auto used = std::numeric_limits<std::uint16_t>::max();
 
     std::size_t n_seeds = 0;
@@ -259,25 +262,25 @@ void grow_subgraphs(
             continue;
         }
 
-        if (++seed_i == used) {
+        if (++seed_epoch == used) {
             for (auto& state : seen) {
                 if (state != used) {
                     state = 0;
                 }
             }
-            seed_i = 1;
+            seed_epoch = 1;
         }
         Subgraph subgraph{seed};
-        seen[seed] = seed_i;
+        seen[seed] = seed_epoch;
         std::int64_t tar_budget = nodes[seed].n_tar - n_tar_th;
         std::int64_t neg_budget = n_neg_th - nodes[seed].n_neg;
 
         const auto add_neighbors = [&](std::size_t node) {
             for (const auto neighbor : graph.neighbors(node)) {
-                if (seen[neighbor] == used || seen[neighbor] == seed_i) {
+                if (seen[neighbor] == used || seen[neighbor] == seed_epoch) {
                     continue;
                 }
-                seen[neighbor] = seed_i;
+                seen[neighbor] = seed_epoch;
                 const double n_absence = total_tar - nodes[neighbor].n_tar;
                 const double n_neg = nodes[neighbor].n_neg;
                 if (
@@ -323,10 +326,10 @@ void grow_subgraphs(
                 seen[node] = used;
                 node = nodes[node].idx;
             }
-            filtered.subgraphs.push_back(std::move(subgraph));
+            results.subgraphs.push_back(std::move(subgraph));
         }
     }
-    log_python(" - Found " + std::to_string(n_seeds) + " eligible seed nodes");
+    log_python("- Found ", n_seeds, " eligible seed nodes");
 }
 
 } // namespace seqwin::internal

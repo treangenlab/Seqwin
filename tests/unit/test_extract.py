@@ -3,9 +3,9 @@ import csv
 import numpy as np
 import pytest
 
-from seqwin.core._native import _METADATA_NAMES, _filter_native
+from seqwin.core._native import _METADATA_NAMES, _query_native
 
-from _filter_helpers import EDGE_DTYPE, KMER_DTYPE, _filter, _graph, _inputs, _paths
+from _query_helpers import EDGE_DTYPE, KMER_DTYPE, _query, _graph, _inputs, _paths
 
 
 def _extract_signature(tmp_path, *, target_records, edge_data):
@@ -37,15 +37,15 @@ def _extract_signature(tmp_path, *, target_records, edge_data):
         node_offsets=np.array(node_offsets, dtype=np.uintp),
         hashes=np.array(hashes, dtype=np.uint64),
     )
-    _, signatures = _filter_native(
+    results = _query_native(
         graph=graph,
         assembly_paths=_paths(tmp_path, len(records), sequence_length=64),
         is_targets=np.array([True] * len(target_records) + [False], dtype=np.bool_),
         kmerlen=5, windowsize=5, tar_weight=.5, neg_rank=.2,
-        min_len=0, max_len=None, edge_w_th_mul=0, n_tar_th=1, n_neg_th=0,
+        min_len=0, max_len=None, edge_weight_th_mul=0, n_tar_th=1, n_neg_th=0,
         min_nodes_floor=1, max_nodes_cap=None, consec_kmer_mul=2, n_cpu=1,
     )
-    signature, = signatures
+    signature, = results.signatures
     return signature
 
 
@@ -97,14 +97,14 @@ def test_signature_representative_score_tie(tmp_path):
 
 
 def test_signature_extraction_uses_final_original_node_range(tmp_path):
-    (filtered, signatures), _ = _filter(
+    results = _query(
         tmp_path,
-        n_tar_th=0, n_neg_th=2, edge_w_th_mul=0, min_nodes_floor=1,
+        n_tar_th=0, n_neg_th=2, edge_weight_th_mul=0, min_nodes_floor=1,
     )
 
-    assert filtered.nodes['idx'][-1] == 3
-    assert any(3 in subgraph for subgraph in filtered.subgraphs)
-    assert signatures
+    assert results.nodes['idx'][-1] == 3
+    assert any(3 in subgraph for subgraph in results.subgraphs)
+    assert results.signatures
 
 
 @pytest.mark.parametrize(('final_start_offset', 'message'), (
@@ -119,7 +119,7 @@ def test_signature_extraction_rejects_invalid_final_node_range(tmp_path, final_s
 
     graph = _graph(kmers, offsets, prevalences, edges, record_offsets, assembly_nodes, node_offsets)
     with pytest.raises(ValueError, match=message):
-        _filter_native(
+        _query_native(
             graph, _paths(tmp_path), targets, 5, 10, .5, .2, 0, None,
             0, 0, 2, 1, None, 1.5, 1,
         )
@@ -144,7 +144,7 @@ def test_native_csv_escaping_and_fasta_wrapping(tmp_path, record_id):
         np.array([0, 1, 2, 3, 0, 1, 2, 2, 2], dtype=np.uintp),
         np.array([0, 4, 7, 8, 9], dtype=np.uintp),
     )
-    _filter_native(
+    _query_native(
         graph,
         paths, targets, 100, 10, .5, .2, 0, None, .3, 2, 0, 1, None, 1.5, 1,
         fasta_path=str(fasta_path), csv_path=str(csv_path),

@@ -1,6 +1,7 @@
 #include "seqwin/build.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -9,7 +10,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -30,21 +30,30 @@ namespace {
 constexpr std::size_t plain_fasta_seq_len_per_byte = 1;
 constexpr std::size_t gz_fasta_seq_len_per_byte = 4;
 
-bool ends_with(std::string_view text, std::string_view suffix)
-{
-    return text.size() >= suffix.size() &&
-           text.substr(text.size() - suffix.size()) == suffix;
+bool ends_with(
+    std::string_view text,
+    std::string_view suffix
+) {
+    return text.size() >= suffix.size() && std::equal(
+        suffix.rbegin(), suffix.rend(), text.rbegin(),
+        [](unsigned char left, unsigned char right) {
+            return std::tolower(left) == std::tolower(right);
+        }
+    );
 }
 
 std::size_t estimate_minimizer_count(
     const std::vector<std::string>& assembly_paths,
-    std::size_t start_assembly,
-    std::size_t end_assembly,
+    std::size_t assembly_start,
+    std::size_t assembly_stop,
     std::size_t windowsize
 ) {
     // Reserve-only heuristic, not correctness-critical
+    if (windowsize == std::numeric_limits<std::size_t>::max()) {
+        return 0;
+    }
     std::size_t est_total_seq_len = 0;
-    for (std::size_t assembly_idx = start_assembly; assembly_idx < end_assembly; ++assembly_idx) {
+    for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
         const auto& assembly_path = assembly_paths[assembly_idx];
         const std::size_t seq_len_per_byte = ends_with(assembly_path, ".gz")
             ? gz_fasta_seq_len_per_byte
@@ -101,16 +110,16 @@ WorkerGraph build_worker(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
-    std::size_t start_assembly,
-    std::size_t end_assembly,
+    std::size_t assembly_start,
+    std::size_t assembly_stop,
     std::size_t worker_id,
     bool low_memory
 ) {
     // Estimate total minimizer count in all assemblies
     const auto n_minimizers_est = estimate_minimizer_count(
         assembly_paths,
-        start_assembly,
-        end_assembly,
+        assembly_start,
+        assembly_stop,
         windowsize
     );
     std::vector<RawKmer> raw_kmers;
@@ -119,13 +128,13 @@ WorkerGraph build_worker(
     }
 
     WorkerGraph graph;
-    graph.record_offsets.reserve(end_assembly - start_assembly + 1);
-    graph.start_assembly = start_assembly;
-    graph.end_assembly = end_assembly;
+    graph.record_offsets.reserve(assembly_stop - assembly_start + 1);
+    graph.assembly_start = assembly_start;
+    graph.assembly_stop = assembly_stop;
     NodeMap node_map;
     EdgeMap edge_map;
 
-    for (std::size_t assembly_idx = start_assembly; assembly_idx < end_assembly; ++assembly_idx) {
+    for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
         const auto assembly_idx_u32 = static_cast<std::uint32_t>(assembly_idx);
         auto records = read_fasta(assembly_paths[assembly_idx]);
 
@@ -133,8 +142,7 @@ WorkerGraph build_worker(
         if (records.size() > std::numeric_limits<std::uint32_t>::max() - record_idx) {
             throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
         }
-        for (std::size_t record_i = 0; record_i < records.size(); ++record_i) {
-            auto& record = records[record_i];
+        for (const auto& record : records) {
             if (record.sequence.size() > std::numeric_limits<std::uint32_t>::max()) {
                 throw std::runtime_error(
                     "Sequence length exceeds uint32 range for record " +
@@ -198,17 +206,16 @@ WorkerGraph build_worker(
         graph.nodes = NoInitArray<WorkerNode>(graph.n_nodes);
         graph.kmers = NoInitArray<Kmer>(graph.n_kmers);
 
-        // node_map values are repurposed as output cursors into graph.kmers
-        std::size_t cursor = 0;
+        // Repurpose node_map counts as k-mer offsets,
+        // then use them as write cursors during scattering
+        std::size_t offset = 0;
         for (auto& [hash, node_val] : node_map) {
             const std::size_t count = node_val;
-            const std::size_t start = cursor;
-
-            graph.nodes[node_i++] = WorkerNode{hash, start, count, worker_id};
-            node_val = start;
-            cursor += count;
+            graph.nodes[node_i++] = WorkerNode{hash, offset, count, worker_id};
+            node_val = offset;
+            offset += count;
         }
-        if (cursor != graph.n_kmers) {
+        if (offset != graph.n_kmers) {
             throw std::logic_error("Node k-mer counts do not sum to graph.n_kmers");
         }
 
@@ -257,15 +264,14 @@ NoInitArray<Kmer> recompute_kmers(
         const auto& graph = graphs[worker_id];
         auto& hash_to_cursor = kmer_maps[worker_id];
         for (
-            std::size_t assembly_idx = graph.start_assembly;
-            assembly_idx < graph.end_assembly;
+            std::size_t assembly_idx = graph.assembly_start;
+            assembly_idx < graph.assembly_stop;
             ++assembly_idx
         ) {
             auto records = read_fasta(assembly_paths[assembly_idx]);
             std::uint32_t record_idx = record_offsets[assembly_idx];
 
-            for (std::size_t record_i = 0; record_i < records.size(); ++record_i) {
-                auto& record = records[record_i];
+            for (const auto& record : records) {
                 if (record.sequence.size() > std::numeric_limits<std::uint32_t>::max()) {
                     throw std::runtime_error(
                         "Sequence length exceeds uint32 range for record " +
@@ -328,18 +334,18 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
     std::vector<std::vector<std::size_t>> assembly_counts;
     assembly_counts.resize(n_chunks);
     pool.parallel_for_chunks(n_nodes, [&](
-        std::size_t start, std::size_t end, std::size_t chunk_id
+        std::size_t start, std::size_t stop, std::size_t chunk_id
     ) {
         std::vector<std::size_t> chunk_counts;
         chunk_counts.resize(n_assemblies, 0);
-        for (std::size_t node_idx = start; node_idx < end; ++node_idx) {
-            const auto kmer_start = graph.nodes.offsets[node_idx];
-            const auto kmer_end = graph.nodes.offsets[node_idx + 1];
+        for (std::size_t node_idx = start; node_idx < stop; ++node_idx) {
+            const auto* begin = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx];
+            const auto* end = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx + 1];
             std::uint32_t previous_assembly = std::numeric_limits<std::uint32_t>::max();
             std::uint32_t prevalence = 0;
 
-            for (std::size_t i = kmer_start; i < kmer_end; ++i) {
-                const auto assembly_idx = record_to_assembly[graph.nodes.kmers[i].record_idx];
+            for (const auto* kmer = begin; kmer != end; ++kmer) {
+                const auto assembly_idx = record_to_assembly[kmer->record_idx];
                 if (assembly_idx != previous_assembly) {
                     ++chunk_counts[assembly_idx];
                     ++prevalence;
@@ -371,12 +377,12 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
     NoInitArray<std::size_t> assembly_nodes(global_offset);
     pool.parallel_for(n_nodes, [&](std::size_t node_idx, std::size_t chunk_id) {
         auto& chunk_cursors = assembly_counts[chunk_id];
-        const auto kmer_start = graph.nodes.offsets[node_idx];
-        const auto kmer_end = graph.nodes.offsets[node_idx + 1];
+        const auto* begin = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx];
+        const auto* end = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx + 1];
         std::uint32_t previous_assembly = std::numeric_limits<std::uint32_t>::max();
 
-        for (std::size_t i = kmer_start; i < kmer_end; ++i) {
-            const auto assembly_idx = record_to_assembly[graph.nodes.kmers[i].record_idx];
+        for (const auto* kmer = begin; kmer != end; ++kmer) {
+            const auto assembly_idx = record_to_assembly[kmer->record_idx];
             if (assembly_idx != previous_assembly) {
                 assembly_nodes[chunk_cursors[assembly_idx]++] = node_idx;
                 previous_assembly = assembly_idx;
@@ -398,6 +404,12 @@ Graph build(
     std::size_t n_cpu,
     bool low_memory
 ) {
+    if (kmerlen < 5 || kmerlen > std::numeric_limits<std::uint16_t>::max()) {
+        throw std::invalid_argument("kmerlen must be between 5 and 65535");
+    }
+    if (windowsize == 0) {
+        throw std::invalid_argument("windowsize must be greater than zero");
+    }
     if (assembly_paths.size() > std::numeric_limits<std::uint32_t>::max()) {
         throw std::runtime_error("Number of input assemblies exceeds uint32 range");
     }
@@ -415,14 +427,14 @@ Graph build(
     std::vector<internal::WorkerGraph> graphs(n_workers);
 
     pool.parallel_for_chunks(n_assemblies, [&](
-        std::size_t start_assembly, std::size_t end_assembly, std::size_t worker_id
+        std::size_t start, std::size_t stop, std::size_t worker_id
     ) {
         graphs[worker_id] = internal::build_worker(
             assembly_paths,
             kmerlen,
             windowsize,
-            start_assembly,
-            end_assembly,
+            start,
+            stop,
             worker_id,
             low_memory
         );
@@ -439,7 +451,7 @@ Graph build(
     internal::trim_heap();
 
     if (low_memory) {
-        internal::log_python(" - Recomputing minimizers for low-memory mode...");
+        log_python("- Recomputing minimizers for low-memory mode...");
         graph.nodes.kmers = internal::recompute_kmers(
             assembly_paths,
             kmerlen,
@@ -452,7 +464,7 @@ Graph build(
     }
     internal::trim_heap();
 
-    internal::log_python(" - Building assembly-to-node index...");
+    log_python("- Building assembly-to-node index...");
     internal::build_assembly_nodes(graph, pool);
     internal::trim_heap();
 

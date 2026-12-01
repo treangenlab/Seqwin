@@ -8,7 +8,7 @@ __license__ = 'GPL 3.0'
 
 import sys, shutil, logging, datetime, subprocess, shlex, multiprocessing
 from pathlib import Path
-from time import time
+from time import perf_counter
 from enum import Enum
 from typing import Literal
 from collections.abc import Callable, Iterable, Generator, Sequence, Hashable
@@ -33,7 +33,7 @@ _START_METHOD = (
 def print_time_delta(seconds: float) -> None:
     """Print time in seconds.
     """
-    logger.info(f' - Finished in {datetime.timedelta(seconds=seconds)}')
+    logger.info(f'- Finished in {datetime.timedelta(seconds=seconds)}')
 
 
 def log_and_raise(
@@ -210,7 +210,7 @@ def mp_wrapper(
     Returns:
         list: A list of func outputs, in the same order as all_args.
     """
-    tik = time()
+    tik = perf_counter()
     if text:
         logger.info(f'{text} (processes={n_cpu})')
 
@@ -238,7 +238,7 @@ def mp_wrapper(
         log_and_raise(ValueError, 'n_cpu should be an positive integer')
 
     if text:
-        print_time_delta(time()-tik)
+        print_time_delta(perf_counter() - tik)
 
     if unpack_output and func_out:
         return list(zip(*func_out, strict=True))
@@ -314,8 +314,8 @@ def load_paths_txt(paths_txt: Path) -> list[Path]:
         if path.is_file():
             paths_list.append(path.resolve(strict=True))
         elif path.is_dir():
-            logger.error(f' - This is a directory, skipped: {path}')
+            logger.error(f'- This is a directory, skipped: {path}')
         else:
-            logger.error(f' - File not found, skipped: {path}')
+            logger.error(f'- File not found, skipped: {path}')
 
     return paths_list

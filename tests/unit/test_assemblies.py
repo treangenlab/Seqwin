@@ -1,5 +1,6 @@
 import gzip
 import io
+import os
 import pickle
 from pathlib import Path
 
@@ -10,23 +11,36 @@ import seqwin.assemblies as assemblies_module
 from seqwin.assemblies import Assemblies, get_assemblies
 
 
+class CapturedStdin(io.BytesIO):
+    def close(self) -> None:
+        if not self.closed:
+            self.content = self.getvalue()
+        super().close()
+
+
 class FakePopen:
     """Minimal makeblastdb process that captures standard input."""
     instances = []
     returncode_to_use = 0
 
     def __init__(self, args, stdin, stdout, stderr, text) -> None:
+        assert stderr == assemblies_module.subprocess.STDOUT
         self.args = args
-        self.stdin = io.BytesIO()
+        self.stdin = CapturedStdin()
+        self.stdout = os.fdopen(os.dup(stdout.fileno()), 'wb')
         self.returncode = None
         self._final_returncode = self.returncode_to_use
         self.terminated = False
         self.instances.append(self)
 
-    def communicate(self):
+    def wait(self):
+        assert self.stdin.closed
         if self.returncode is None:
             self.returncode = self._final_returncode
-        return b'makeblastdb stdout', b'makeblastdb stderr'
+        if not self.stdout.closed:
+            with self.stdout:
+                self.stdout.write(b'makeblastdb stdout\nmakeblastdb stderr')
+        return self.returncode
 
     def poll(self):
         return self.returncode
@@ -123,7 +137,7 @@ def test_makeblastdb_streams_plain_and_gzip_fasta_in_order(
     )
 
     assert blastdb.name == assemblies_module.BLASTCONFIG.title_all
-    assert fake_popen.instances[-1].stdin.getvalue() == (
+    assert fake_popen.instances[-1].stdin.content == (
         b'>0@y@first one\nAAC\n>0@y@first two description\nGGT\n'
         b'>1@n@second original header\nTTT\n'
         b'>2@y@third header\nCCC\n'
@@ -142,7 +156,7 @@ def test_makeblastdb_neg_only_preserves_global_indices(fake_popen, tmp_path: Pat
         tmp_path / 'negative-db', neg_only=True, overwrite=False, n_cpu=3
     )
 
-    assert fake_popen.instances[-1].stdin.getvalue() == (
+    assert fake_popen.instances[-1].stdin.content == (
         b'>1@n@record 1\nACGT\n>3@n@record 3\nACGT\n'
     )
 

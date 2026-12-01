@@ -10,7 +10,7 @@
 #include <pybind11/stl.h>
 
 #include "bindings/python_classes.hpp"
-#include "seqwin/filter.hpp"
+#include "seqwin/query.hpp"
 #include "seqwin/graph.hpp"
 #include "utils/fasta_reader.hpp"
 
@@ -72,7 +72,7 @@ using namespace seqwin::bindings;
 
 PYBIND11_MODULE(_native, m) {
     PYBIND11_NUMPY_DTYPE(seqwin::Kmer, pos, record_idx);
-    PYBIND11_NUMPY_DTYPE(seqwin::FilteredNode, idx, n_tar, n_neg);
+    PYBIND11_NUMPY_DTYPE(seqwin::RetainedNode, idx, n_tar, n_neg);
     PYBIND11_NUMPY_DTYPE(seqwin::Edge, first, second, weight);
 
     py::tuple names(seqwin::METADATA_NAMES.size());
@@ -98,19 +98,14 @@ PYBIND11_MODULE(_native, m) {
     m.def("read_fasta",
         [](const py::object& path) {
             const auto assembly_path = normalize_path(path);
-
-            std::vector<seqwin::internal::FastaRecord> records;
-            {
-                py::gil_scoped_release release;
-                records = seqwin::internal::read_fasta(assembly_path);
-            }
-            return records;
+            py::gil_scoped_release release;
+            return seqwin::internal::read_fasta(assembly_path);
         },
         py::arg("path")
     );
     m.attr("read_fasta").attr("__module__") = public_module;
 
-    m.def("_filter_native",
+    m.def("_query_native",
         [](const GraphPython& graph,
            py::object assembly_paths,
            NumpyArray<bool> is_targets,
@@ -120,7 +115,7 @@ PYBIND11_MODULE(_native, m) {
            double neg_rank,
            std::size_t min_len,
            std::optional<std::size_t> max_len,
-           double edge_w_th_mul,
+           double edge_weight_th_mul,
            std::optional<std::size_t> n_tar_th,
            std::optional<std::size_t> n_neg_th,
            std::size_t min_nodes_floor,
@@ -140,14 +135,14 @@ PYBIND11_MODULE(_native, m) {
             validate_numpy<bool>(is_targets, "is_targets");
             const auto is_targets_view = view_numpy<bool>(is_targets);
 
-            seqwin::FilterConfig config{
+            seqwin::QueryConfig config{
                 kmerlen,
                 windowsize,
                 tar_weight,
                 neg_rank,
                 min_len,
                 max_len,
-                edge_w_th_mul,
+                edge_weight_th_mul,
                 n_tar_th,
                 n_neg_th,
                 min_nodes_floor,
@@ -158,17 +153,13 @@ PYBIND11_MODULE(_native, m) {
                 csv_path
             };
 
-            std::pair<seqwin::FilteredGraph, std::vector<seqwin::Signature>> out;
-            {
-                py::gil_scoped_release release;
-                out = seqwin::filter(
-                    graph_view,
-                    paths,
-                    is_targets_view,
-                    config
-                );
-            }
-            return py::make_tuple(std::move(out.first), std::move(out.second));
+            py::gil_scoped_release release;
+            return seqwin::query(
+                graph_view,
+                paths,
+                is_targets_view,
+                config
+            );
         },
         py::arg("graph"),
         py::arg("assembly_paths"),
@@ -179,7 +170,7 @@ PYBIND11_MODULE(_native, m) {
         py::arg("neg_rank"),
         py::arg("min_len"),
         py::arg("max_len"),
-        py::arg("edge_w_th_mul"),
+        py::arg("edge_weight_th_mul"),
         py::arg("n_tar_th"),
         py::arg("n_neg_th"),
         py::arg("min_nodes_floor"),

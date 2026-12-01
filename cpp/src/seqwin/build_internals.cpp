@@ -25,13 +25,13 @@ struct NodeChunk {
      */
     std::size_t start = 0;
     /** End of this chunk in the sorted worker nodes. */
-    std::size_t end = 0;
+    std::size_t stop = 0;
     /** Output offset into `Nodes::hashes` and `Nodes::offsets`. */
-    std::size_t node_start = 0;
+    std::size_t node_offset = 0;
     /** Number of final nodes whose hash runs start in this chunk. */
     std::size_t node_count = 0;
     /** Output offset into `Nodes::kmers`. */
-    std::size_t kmer_start = 0;
+    std::size_t kmer_offset = 0;
     /** Number of k-mers represented by the nodes in this chunk. */
     std::size_t kmer_count = 0;
     /** Number of worker nodes from each worker in this chunk. */
@@ -48,9 +48,9 @@ struct EdgeChunk {
      * Number of valid compacted edges stored starting at `start`.
      * Entries later in the chunk are stale after compaction.
      */
-    std::size_t count = 0;
+    std::size_t compact_count = 0;
     /** Output offset into the final edge array. */
-    std::size_t edge_start = 0;
+    std::size_t offset = 0;
     /** True if the first compacted edge was merged into an earlier chunk. */
     bool skip_first = false;
 };
@@ -133,15 +133,15 @@ static std::vector<NodeChunk> prepare_node_chunks(
     std::vector<NodeChunk> chunks(n_chunks);
 
     pool.parallel_for_chunks(n_worker_nodes, [&](
-        std::size_t start, std::size_t end, std::size_t chunk_id
+        std::size_t start, std::size_t stop, std::size_t chunk_id
     ) {
         NodeChunk chunk;
         chunk.start = start;
-        chunk.end = end;
+        chunk.stop = stop;
         if (n_workers != 0) {
             chunk.worker_counts.resize(n_workers, 0);
         }
-        for (std::size_t i = start; i < end; ++i) {
+        for (std::size_t i = start; i < stop; ++i) {
             const auto& worker_node = worker_nodes[i];
             if (n_workers != 0) {
                 ++chunk.worker_counts[worker_node.worker_id()];
@@ -154,12 +154,12 @@ static std::vector<NodeChunk> prepare_node_chunks(
         chunks[chunk_id] = std::move(chunk);
     });
 
-    // Prefixing k-mer counts keeps kmer_start correct even when a hash run crosses chunks
+    // Prefixing k-mer counts keeps kmer_offset correct even when a hash run crosses chunks
     std::size_t node_cursor = 0;
     std::size_t kmer_cursor = 0;
     for (auto& chunk : chunks) {
-        chunk.node_start = node_cursor;
-        chunk.kmer_start = kmer_cursor;
+        chunk.node_offset = node_cursor;
+        chunk.kmer_offset = kmer_cursor;
         node_cursor += chunk.node_count;
         kmer_cursor += chunk.kmer_count;
     }
@@ -167,13 +167,13 @@ static std::vector<NodeChunk> prepare_node_chunks(
     nodes.hashes = NoInitArray<std::uint64_t>(node_cursor);
     pool.parallel_for(n_chunks, [&](std::size_t chunk_id) {
         const auto& chunk = chunks[chunk_id];
-        std::size_t node_cursor = chunk.node_start;
-        for (std::size_t i = chunk.start; i < chunk.end; ++i) {
+        std::size_t node_cursor = chunk.node_offset;
+        for (std::size_t i = chunk.start; i < chunk.stop; ++i) {
             if (i == 0 || worker_nodes[i - 1].hash != worker_nodes[i].hash) {
                 nodes.hashes[node_cursor++] = worker_nodes[i].hash;
             }
         }
-        if (node_cursor != chunk.node_start + chunk.node_count) {
+        if (node_cursor != chunk.node_offset + chunk.node_count) {
             throw std::logic_error("Merge chunk produced unexpected node count");
         }
     });
@@ -194,15 +194,15 @@ static void merge_node_chunks(
     ThreadPool& pool,
     VisitWorkerNode&& visit_worker_node
 ) {
-    const std::size_t n_nodes = chunks.back().node_start + chunks.back().node_count;
+    const std::size_t n_nodes = chunks.back().node_offset + chunks.back().node_count;
     nodes.offsets = NoInitArray<std::size_t>(n_nodes + 1);
 
     pool.parallel_for(chunks.size(), [&](std::size_t chunk_id) {
         const auto& chunk = chunks[chunk_id];
-        std::size_t node_cursor = chunk.node_start;
-        std::size_t kmer_cursor = chunk.kmer_start;
+        std::size_t node_cursor = chunk.node_offset;
+        std::size_t kmer_cursor = chunk.kmer_offset;
 
-        for (std::size_t i = chunk.start; i < chunk.end; ++i) {
+        for (std::size_t i = chunk.start; i < chunk.stop; ++i) {
             const auto& worker_node = worker_nodes[i];
             const auto hash = worker_node.hash;
 
@@ -212,14 +212,14 @@ static void merge_node_chunks(
             visit_worker_node(worker_node, hash, kmer_cursor, chunk_id);
             kmer_cursor += worker_node.count();
         }
-        if (node_cursor != chunk.node_start + chunk.node_count) {
+        if (node_cursor != chunk.node_offset + chunk.node_count) {
             throw std::logic_error("Merge chunk produced unexpected node count");
         }
-        if (kmer_cursor != chunk.kmer_start + chunk.kmer_count) {
+        if (kmer_cursor != chunk.kmer_offset + chunk.kmer_count) {
             throw std::logic_error("Merge chunk produced unexpected k-mer count");
         }
     });
-    nodes.offsets[n_nodes] = chunks.back().kmer_start + chunks.back().kmer_count;
+    nodes.offsets[n_nodes] = chunks.back().kmer_offset + chunks.back().kmer_count;
 }
 
 /**
@@ -242,7 +242,7 @@ static void merge_nodes(
         return;
     }
 
-    nodes.kmers = NoInitArray<Kmer>(chunks.back().kmer_start + chunks.back().kmer_count);
+    nodes.kmers = NoInitArray<Kmer>(chunks.back().kmer_offset + chunks.back().kmer_count);
     merge_node_chunks(worker_nodes, chunks, nodes, pool, [&](
         const WorkerNode& worker_node,
         std::uint64_t,
@@ -251,14 +251,17 @@ static void merge_nodes(
     ) {
         const auto worker_id = worker_node.worker_id();
         const auto& local_kmers = graphs[worker_id].kmers;
-        const auto offset = worker_record_offsets[worker_id];
-        const auto count = worker_node.count();
-
-        for (std::size_t i = 0; i < count; ++i) {
-            auto kmer = local_kmers[worker_node.start + i];
-            kmer.record_idx += offset;
-            nodes.kmers[kmer_cursor + i] = kmer;
-        }
+        const auto record_offset = worker_record_offsets[worker_id];
+        const auto* begin = local_kmers.data() + worker_node.offset;
+        std::transform(
+            begin,
+            begin + worker_node.count(),
+            nodes.kmers.data() + kmer_cursor,
+            [record_offset](Kmer kmer) {
+                kmer.record_idx += record_offset;
+                return kmer;
+            }
+        );
     });
 
     worker_nodes.reset();
@@ -346,7 +349,6 @@ static NoInitArray<Edge> merge_edges(
     ThreadPool& pool
 ) {
     const std::size_t n_worker_edges = worker_edges.size();
-    const std::size_t n_nodes = hashes.size();
     if (n_worker_edges == 0) {
         return {};
     }
@@ -354,20 +356,21 @@ static NoInitArray<Edge> merge_edges(
     // Convert second endpoints to node indices
     lsd_radix_sort(worker_edges, &WorkerEdge::second, pool);
     pool.parallel_for_chunks(n_worker_edges, [&](
-        std::size_t start, std::size_t end, std::size_t
+        std::size_t start, std::size_t stop, std::size_t
     ) {
-        auto hash_it = std::lower_bound(
-            hashes.begin(), hashes.end(), worker_edges[start].second
+        auto* begin = worker_edges.data() + start;
+        const auto* end = worker_edges.data() + stop;
+        const auto* hash = std::lower_bound(
+            hashes.begin(), hashes.end(), begin->second
         );
-        std::size_t node_idx = static_cast<std::size_t>(hash_it - hashes.begin());
-        for (std::size_t i = start; i < end; ++i) {
-            while (node_idx < n_nodes && hashes[node_idx] < worker_edges[i].second) {
-                ++node_idx;
+        for (auto* edge = begin; edge != end; ++edge) {
+            while (hash != hashes.end() && *hash < edge->second) {
+                ++hash;
             }
-            if (node_idx == n_nodes || hashes[node_idx] != worker_edges[i].second) {
+            if (hash == hashes.end() || *hash != edge->second) {
                 throw std::logic_error("Edge endpoint does not correspond to a node");
             }
-            worker_edges[i].second = node_idx;
+            edge->second = static_cast<std::size_t>(hash - hashes.begin());
         }
     });
 
@@ -377,68 +380,65 @@ static NoInitArray<Edge> merge_edges(
     // Runs crossing chunk boundaries are handled later
     std::vector<EdgeChunk> chunks(std::min(pool.size(), n_worker_edges));
     pool.parallel_for_chunks(n_worker_edges, [&](
-        std::size_t start, std::size_t end, std::size_t chunk_id
+        std::size_t start, std::size_t stop, std::size_t chunk_id
     ) {
-        auto hash_it = std::lower_bound(
-            hashes.begin(), hashes.end(), worker_edges[start].first
+        auto* begin = worker_edges.data() + start;
+        const auto* end = worker_edges.data() + stop;
+        const auto* hash = std::lower_bound(
+            hashes.begin(), hashes.end(), begin->first
         );
-        std::size_t node_idx = static_cast<std::size_t>(hash_it - hashes.begin());
         // Compacted edges are written to the prefix of this chunk
-        std::size_t write_i = start;
-        for (std::size_t i = start; i < end; ++i) {
-            auto& worker_edge = worker_edges[i];
-            while (node_idx < n_nodes && hashes[node_idx] < worker_edge.first) {
-                ++node_idx;
+        auto* write = begin;
+        for (const auto* read = begin; read != end; ++read) {
+            while (hash != hashes.end() && *hash < read->first) {
+                ++hash;
             }
-            if (node_idx == n_nodes || hashes[node_idx] != worker_edge.first) {
+            if (hash == hashes.end() || *hash != read->first) {
                 throw std::logic_error("Edge endpoint does not correspond to a node");
             }
 
+            const auto node_idx = static_cast<std::size_t>(hash - hashes.begin());
             if (
-                write_i != start &&
-                worker_edges[write_i - 1].first == node_idx &&
-                worker_edges[write_i - 1].second == worker_edge.second
+                write != begin &&
+                write[-1].first == node_idx &&
+                write[-1].second == read->second
             ) {
-                worker_edges[write_i - 1].weight += worker_edge.weight;
+                write[-1].weight += read->weight;
             } else {
-                worker_edges[write_i++] = WorkerEdge{
-                    node_idx, worker_edge.second, worker_edge.weight
+                *write++ = WorkerEdge{
+                    node_idx, read->second, read->weight
                 };
             }
         }
-        auto& chunk = chunks[chunk_id];
-        chunk.start = start;
-        chunk.count = write_i - start;
+        chunks[chunk_id].start = start;
+        chunks[chunk_id].compact_count = write - begin;
     });
 
     // Merge duplicate runs crossing chunk boundaries
-    // Now we only care about the first EdgeChunk::count edges of each chunk
+    // Now we only care about the first EdgeChunk::compact_count edges of each chunk
     // Entries after that are stale
     std::size_t n_edges = 0;
-    std::size_t previous_i = 0;
-    bool have_previous = false;
+    WorkerEdge* previous = nullptr;
     for (auto& chunk : chunks) {
+        // If the first edge in this chunk is a duplicate,
+        // fold its weight into the last edge of an earlier chunk
         auto& first = worker_edges[chunk.start];
         if (
-            have_previous &&
-            worker_edges[previous_i].first == first.first &&
-            worker_edges[previous_i].second == first.second
+            previous &&
+            previous->first == first.first &&
+            previous->second == first.second
         ) {
-            // If the first edge in this chunk is a duplicate,
-            // fold its weight into the last edge of an earlier chunk
-            worker_edges[previous_i].weight += first.weight;
+            previous->weight += first.weight;
             chunk.skip_first = true;
         }
-
-        chunk.edge_start = n_edges;
+        chunk.offset = n_edges;
         const std::size_t skip = chunk.skip_first;
-        n_edges += chunk.count - skip;
+        n_edges += chunk.compact_count - skip;
 
         // If this chunk contains only a continuation of a duplicate run, keep
-        // previous_i at the earlier owner so the run can span many chunks.
-        if (chunk.count > skip) {
-            previous_i = chunk.start + chunk.count - 1;
-            have_previous = true;
+        // previous at the earlier owner so the run can span many chunks.
+        if (chunk.compact_count > skip) {
+            previous = &worker_edges[chunk.start + chunk.compact_count - 1];
         }
     }
 
@@ -447,14 +447,19 @@ static NoInitArray<Edge> merge_edges(
         const auto& chunk = chunks[chunk_id];
         const std::size_t skip = chunk.skip_first;
 
-        for (std::size_t i = skip; i < chunk.count; ++i) {
-            const auto& edge = worker_edges[chunk.start + i];
-            edges[chunk.edge_start + i - skip] = Edge{
-                static_cast<std::size_t>(edge.first),
-                static_cast<std::size_t>(edge.second),
-                edge.weight
-            };
-        }
+        const auto* begin = worker_edges.data() + chunk.start;
+        std::transform(
+            begin + skip,
+            begin + chunk.compact_count,
+            edges.data() + chunk.offset,
+            [](const WorkerEdge& edge) {
+                return Edge{
+                    static_cast<std::size_t>(edge.first),
+                    static_cast<std::size_t>(edge.second),
+                    edge.weight
+                };
+            }
+        );
     });
     worker_edges.reset();
 
@@ -502,7 +507,7 @@ std::pair<Graph, KmerMaps> merge_worker_graphs(
         };
     }
 
-    log_python(" - Merging from " + std::to_string(graphs.size()) + " workers...");
+    log_python("- Merging from ", graphs.size(), " workers...");
 
     // Record index offsets in by worker
     std::vector<std::uint32_t> worker_record_offsets(graphs.size());
@@ -511,11 +516,11 @@ std::pair<Graph, KmerMaps> merge_worker_graphs(
     record_offsets.reserve(n_assemblies + 1);
 
     std::uint32_t total_records = 0;
-    for (std::size_t t = 0; t < graphs.size(); ++t) {
-        auto& local_offsets = graphs[t].record_offsets;
+    for (std::size_t worker_id = 0; worker_id < graphs.size(); ++worker_id) {
+        auto& local_offsets = graphs[worker_id].record_offsets;
 
         const auto base = total_records;
-        worker_record_offsets[t] = base;
+        worker_record_offsets[worker_id] = base;
         if (local_offsets.back() > std::numeric_limits<std::uint32_t>::max() - total_records) {
             throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
         }
