@@ -1,6 +1,7 @@
 #include "seqwin/build.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -9,7 +10,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -34,8 +34,12 @@ bool ends_with(
     std::string_view text,
     std::string_view suffix
 ) {
-    return text.size() >= suffix.size() &&
-           text.substr(text.size() - suffix.size()) == suffix;
+    return text.size() >= suffix.size() && std::equal(
+        suffix.rbegin(), suffix.rend(), text.rbegin(),
+        [](unsigned char left, unsigned char right) {
+            return std::tolower(left) == std::tolower(right);
+        }
+    );
 }
 
 std::size_t estimate_minimizer_count(
@@ -45,6 +49,9 @@ std::size_t estimate_minimizer_count(
     std::size_t windowsize
 ) {
     // Reserve-only heuristic, not correctness-critical
+    if (windowsize == std::numeric_limits<std::size_t>::max()) {
+        return 0;
+    }
     std::size_t est_total_seq_len = 0;
     for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
         const auto& assembly_path = assembly_paths[assembly_idx];
@@ -397,6 +404,12 @@ Graph build(
     std::size_t n_cpu,
     bool low_memory
 ) {
+    if (kmerlen < 5 || kmerlen > std::numeric_limits<std::uint16_t>::max()) {
+        throw std::invalid_argument("kmerlen must be between 5 and 65535");
+    }
+    if (windowsize == 0) {
+        throw std::invalid_argument("windowsize must be greater than zero");
+    }
     if (assembly_paths.size() > std::numeric_limits<std::uint32_t>::max()) {
         throw std::runtime_error("Number of input assemblies exceeds uint32 range");
     }
@@ -438,7 +451,7 @@ Graph build(
     internal::trim_heap();
 
     if (low_memory) {
-        log_python(" - Recomputing minimizers for low-memory mode...");
+        log_python("- Recomputing minimizers for low-memory mode...");
         graph.nodes.kmers = internal::recompute_kmers(
             assembly_paths,
             kmerlen,
@@ -451,7 +464,7 @@ Graph build(
     }
     internal::trim_heap();
 
-    log_python(" - Building assembly-to-node index...");
+    log_python("- Building assembly-to-node index...");
     internal::build_assembly_nodes(graph, pool);
     internal::trim_heap();
 

@@ -121,14 +121,14 @@ def search_taxon(taxon: str, api_key: str | None=None) -> tuple[str | None, str 
 
     if summary.stdout == '':
         logger.error(summary.stderr)
-        logger.error(f' - Unable to find taxon "{taxon}"')
+        logger.error(f'- Unable to find taxon "{taxon}"')
         return None, None
 
     summary = json.loads(summary.stdout)
     tax_id = summary['taxonomy']['tax_id']
     tax_name = summary['taxonomy']['current_scientific_name']['name']
-    logger.info(f' - Found NCBI Taxonomy ID: {tax_id}')
-    logger.debug(f' - Found NCBI Taxon: {tax_name}')
+    logger.info(f'- Found NCBI Taxonomy ID: {tax_id}')
+    logger.debug(f'- Found NCBI Taxon: {tax_name}')
     return tax_id, tax_name
 
 
@@ -151,7 +151,7 @@ def get_assembly_paths(package_dir: Path) -> list[Path]:
     for assembly_dir in assemblies:
         assembly_path = list_dir(assembly_dir, mode='f')
         if len(assembly_path) > 1:
-            logger.warning(f' - Found more than one files under {assembly_dir}')
+            logger.warning(f'- Found more than one files under {assembly_dir}')
         elif len(assembly_path) == 0:
             log_and_raise(FileNotFoundError, f'No assembly file is found {assembly_dir}')
         paths.append(assembly_path[0])
@@ -208,7 +208,7 @@ def download_taxon(
                 'Consider deleting it and try again'),
                 from_e=e
             )
-        logger.info(f' - Found {len(assembly_paths):,} genome assemblies.')
+        logger.info(f'- Found {len(assembly_paths):,} genome assemblies.')
         return assembly_paths
 
     # search taxon id and name
@@ -268,15 +268,15 @@ def download_taxon(
     logger.info(f'Downloading genome package for NCBI Taxonomy ID {tax_id}...')
 
     # download metadata
-    logger.debug(' - Downloading dehydrated genome package (metadata only)...')
+    logger.debug('- Downloading dehydrated genome package (metadata only)...')
     download_log = run_cmd(*args, raise_error=False)
     if download_log.returncode != 0:
         logger.error(download_log.stderr)
-        logger.error(f' - No genome assemblies were found for NCBI Taxonomy ID {tax_id}, try loosen the filters.')
+        logger.error(f'- No genome assemblies were found for NCBI Taxonomy ID {tax_id}, try loosen the filters.')
         return None
 
     # unzip dehydrated package
-    logger.debug(' - Unzipping dehydrated genome package...')
+    logger.debug('- Unzipping dehydrated genome package...')
     try:
         with zipfile.ZipFile(tax_zip, 'r') as zf:
             zf.extractall(tax_dir)
@@ -290,10 +290,10 @@ def download_taxon(
         '--max-workers', str(n_cpu), '--no-progressbar'
     ]
     if gzip:
-        logger.debug(' - Rehydrating in gzip format...')
+        logger.debug('- Rehydrating in gzip format...')
         args += ['--gzip']
     else:
-        logger.debug(' - Rehydrating...')
+        logger.debug('- Rehydrating...')
     args = _add_api_key(args, api_key)
     try:
         run_cmd(*args, raise_error=True)
@@ -309,7 +309,7 @@ def download_taxon(
 
     # get the file path of each assembly
     assembly_paths = get_assembly_paths(tax_dir)
-    logger.info(f' - Downloaded {len(assembly_paths):,} genome assemblies for NCBI Taxonomy ID {tax_id}.')
+    logger.info(f'- Downloaded {len(assembly_paths):,} genome assemblies for NCBI Taxonomy ID {tax_id}.')
 
     return assembly_paths
 
@@ -358,7 +358,7 @@ def _blast_batch(
         outfmt (str): Output of `_get_blast_outfmt()`.
         taxids (str | None): Only search for these taxonomy IDs and their descendants.
         neg_taxids (str | None): Do NOT search for these taxonomy IDs and their descendants.
-        n_cpu (int): Number of processes to run in parallel.
+        n_cpu (int): Number of threads to use.
 
     Returns:
         NDArray[np.void]: A structured array of the tabular output, empty when no hits are found.
@@ -420,7 +420,7 @@ def blast(
         columns (Sequence[str] | None): Columns to be included in the structured array output. None to use default columns. [None]
         taxids (Sequence[int] | None): Only search for these taxonomy IDs and their descendants. [None]
         neg_taxids (Sequence[int] | None): Do NOT search for these taxonomy IDs and their descendants. [None]
-        n_cpu (int, optional): Number of processes to run in parallel. [1]
+        n_cpu (int, optional): Number of threads to use. [1]
         batch_size (int, optional): Number of query sequences in a single BLAST run. [1000]
 
     Returns:
@@ -457,11 +457,11 @@ def blast(
         neg_taxids = ','.join(map(str, neg_taxids))
 
     # run blast on batches of sequences
-    logger.info(f' - Running blastn on {len(seq_list):,} sequences, with batch size of {batch_size:,} (threads={n_cpu:,})...')
+    logger.info(f'- Running blastn on {len(seq_list):,} sequences, with batch size of {batch_size:,} (threads={n_cpu:,})...')
     batch_start = 0
     blast_out = list()
     while batch_start < tot_seq:
-        logger.info(f' - {batch_start:,}/{tot_seq:,}')
+        logger.info(f'- {batch_start:,}/{tot_seq:,}')
         batch_stop = batch_start + batch_size
         blast_out.append(_blast_batch(
             seq_idx[batch_start: batch_stop],

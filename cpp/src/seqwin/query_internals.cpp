@@ -166,6 +166,7 @@ GraphTopology prune_graph(
     pool.parallel_for(endpoints.size(), [&](std::size_t i) {
         neighbors[i] = node_indices[endpoints[i].idx ^ 1];
     });
+    node_indices.reset();
 
     // Populate QueryResults::nodes and calculate n_tar_th
     std::size_t sum_n_tar = 0;
@@ -195,6 +196,7 @@ GraphTopology prune_graph(
             }
         }
     });
+    std::vector<Endpoint>().swap(endpoints);
 
     if (n_tar_th) {
         results.n_tar_th = *n_tar_th;
@@ -237,11 +239,11 @@ void grow_subgraphs(
     // Reuse heap storage across seeds
     std::vector<FrontierNode> frontier;
 
-    // Nodes encountered in the current seed expansion are labeled with seed_i
+    // Nodes encountered in the current seed expansion are labeled with seed_epoch
     // Nodes accepted in any of the subgraphs are labeled with used
     std::vector<std::uint16_t> seen(nodes.size(), 0);
-    // Identifier for the current seed, which may wrap around on overflow
-    std::uint16_t seed_i = 0;
+    // Epoch for the current seed expansion, reset before reaching used
+    std::uint16_t seed_epoch = 0;
     constexpr auto used = std::numeric_limits<std::uint16_t>::max();
 
     std::size_t n_seeds = 0;
@@ -260,25 +262,25 @@ void grow_subgraphs(
             continue;
         }
 
-        if (++seed_i == used) {
+        if (++seed_epoch == used) {
             for (auto& state : seen) {
                 if (state != used) {
                     state = 0;
                 }
             }
-            seed_i = 1;
+            seed_epoch = 1;
         }
         Subgraph subgraph{seed};
-        seen[seed] = seed_i;
+        seen[seed] = seed_epoch;
         std::int64_t tar_budget = nodes[seed].n_tar - n_tar_th;
         std::int64_t neg_budget = n_neg_th - nodes[seed].n_neg;
 
         const auto add_neighbors = [&](std::size_t node) {
             for (const auto neighbor : graph.neighbors(node)) {
-                if (seen[neighbor] == used || seen[neighbor] == seed_i) {
+                if (seen[neighbor] == used || seen[neighbor] == seed_epoch) {
                     continue;
                 }
-                seen[neighbor] = seed_i;
+                seen[neighbor] = seed_epoch;
                 const double n_absence = total_tar - nodes[neighbor].n_tar;
                 const double n_neg = nodes[neighbor].n_neg;
                 if (
@@ -327,7 +329,7 @@ void grow_subgraphs(
             results.subgraphs.push_back(std::move(subgraph));
         }
     }
-    log_python(" - Found ", n_seeds, " eligible seed nodes");
+    log_python("- Found ", n_seeds, " eligible seed nodes");
 }
 
 } // namespace seqwin::internal

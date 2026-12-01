@@ -26,25 +26,20 @@ public:
         : n_workers_(std::max<std::size_t>(1, n_workers))
     {
         workers_.reserve(n_workers_);
-        for (std::size_t i = 0; i < n_workers_; ++i) {
-            workers_.emplace_back([this]() {
-                worker_loop();
-            });
+        try {
+            for (std::size_t i = 0; i < n_workers_; ++i) {
+                workers_.emplace_back([this]() {
+                    worker_loop();
+                });
+            }
+        } catch (...) {
+            stop_workers();
+            throw;
         }
     }
 
-    ~ThreadPool()
-    {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            stopping_ = true;
-            cv_job_.notify_all();
-        }
-        for (auto& worker : workers_) {
-            if (worker.joinable()) {
-                worker.join();
-            }
-        }
+    ~ThreadPool() {
+        stop_workers();
     }
 
     ThreadPool(const ThreadPool&) = delete;
@@ -139,6 +134,7 @@ public:
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_done_.wait(lock, [this]() { return pending_tasks_ == 0; });
+            tasks_.reserve(n_chunks);
             current_exception_ = nullptr;
             epoch_ += 1;
             current_epoch_ = epoch_;
@@ -147,8 +143,8 @@ public:
             for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
                 const std::size_t start = chunk_id * base + std::min(chunk_id, rem);
                 const std::size_t stop = start + base + (chunk_id < rem ? 1 : 0);
-                ++pending_tasks_;
                 tasks_.push_back(Task{start, stop, chunk_id, shared_fn, current_epoch_});
+                ++pending_tasks_;
             }
             cv_job_.notify_all();
         }
@@ -169,8 +165,20 @@ private:
         std::size_t epoch;
     };
 
-    void worker_loop()
-    {
+    void stop_workers() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+            cv_job_.notify_all();
+        }
+        for (auto& worker : workers_) {
+            if (worker.joinable()) {
+                worker.join();
+            }
+        }
+    }
+
+    void worker_loop() {
         while (true) {
             Task task;
             {

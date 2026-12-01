@@ -106,7 +106,7 @@ class Config(BaseModel):
     save_pickle: bool = True
 
     # Signature options
-    kmerlen: int = Field(default=21, ge=5)
+    kmerlen: int = Field(default=21, ge=5, le=65535)
     windowsize: int = Field(default=200, ge=1)
     tar_weight: float = Field(default=0.5, ge=0, le=1)
     neg_rank: float = Field(default=0.2, ge=0, le=1)
@@ -117,11 +117,11 @@ class Config(BaseModel):
 
     # Graph query options (not included in CLI)
     edge_weight_th_mul: float = Field(default=0.3, ge=0, le=1)
-    n_tar_th: int | None = Field(default=None, ge=0, strict=True)
-    n_neg_th: int | None = Field(default=None, ge=0, strict=True)
+    n_tar_th: int | None = Field(default=None, ge=0)
+    n_neg_th: int | None = Field(default=None, ge=0)
     min_nodes_floor: int = Field(default=3, ge=0)
     max_nodes_cap: int | None = Field(default=100, ge=1)
-    consec_kmer_mul: float = Field(default=1.5, ge=1)
+    consec_kmer_mul: float = Field(default=1.5, gt=0, allow_inf_nan=False)
 
     # NCBI download options
     level: Level = Level.contig
@@ -205,7 +205,6 @@ class Config(BaseModel):
     model_config = {
         'extra': 'forbid',
         'frozen': True,
-        'slots': True,
         'validate_default': True,
         'hide_input_in_errors': True
     }

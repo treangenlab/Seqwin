@@ -19,10 +19,10 @@ struct FastaRecord {
 /**
  * @brief Read records from a plain-text or gzip-compressed FASTA file.
  *
- * @param assembly_path Path to a FASTA or `.gz` FASTA file.
+ * @param path Path to a FASTA or `.gz` FASTA file.
  * @return Vector of parsed FASTA records.
- * @throws `std::runtime_error` If the file cannot be opened or the FASTA format is invalid.
+ * @throws `std::runtime_error` If the file cannot be opened or read, or the FASTA format is invalid.
  */
-std::vector<FastaRecord> read_fasta(const std::string& assembly_path);
+std::vector<FastaRecord> read_fasta(const std::string& path);
 
 } // namespace seqwin::internal

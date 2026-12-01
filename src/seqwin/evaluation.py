@@ -20,7 +20,7 @@ __license__ = 'GPL 3.0'
 import csv, logging
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from time import time
+from time import perf_counter
 from dataclasses import dataclass, field, fields
 from collections.abc import Sequence
 
@@ -185,15 +185,15 @@ def eval_signatures(
         list[SignatureMetrics]: Metrics and BLAST hits of each signature.
     """
     if blastdb.name == BLASTCONFIG.title_neg_only:
-        logger.info(' - BLAST checking signatures against non-target assemblies...')
+        logger.info('- BLAST checking signatures against non-target assemblies...')
     elif blastdb.name == BLASTCONFIG.title_all:
-        logger.info(' - BLAST checking signatures against all assemblies...')
+        logger.info('- BLAST checking signatures against all assemblies...')
     else:
         log_and_raise(
             ValueError,
             f'Invalid BLAST database title. Must be "{BLASTCONFIG.title_all}" or "{BLASTCONFIG.title_neg_only}"'
         )
-    tik = time()
+    tik = perf_counter()
     n_seqs = len(seq_list)
     blast_out = blast(
         seq_list,
@@ -206,7 +206,7 @@ def eval_signatures(
     if blast_out.dtype != _BLAST_DTYPE:
         raise TypeError(f'Unexpected BLAST output dtype: {blast_out.dtype}; expected {_BLAST_DTYPE}')
 
-    logger.info(' - Formatting BLAST output...')
+    logger.info('- Formatting BLAST output...')
     # get assembly id and record id, see Assemblies.makeblastdb()
     subjects = np.fromiter((
         (int(assembly_idx), BLASTCONFIG.str2bool[is_target], record_id)
@@ -234,12 +234,12 @@ def eval_signatures(
     best['n_hits'] = np.diff(np.r_[starts, len(blast_out)])
     best['avg_nident'] = np.add.reduceat(blast_out['nident'], starts) / best['n_hits']
 
-    logger.info(' - Evaluating each signature...')
+    logger.info('- Evaluating each signature...')
     indices = blast_out['qseqid'][starts]
     lengths = np.fromiter(map(len, seq_list), dtype=np.int64, count=n_seqs)
     metrics = _get_metrics(best, indices, lengths, total_tar, total_neg)
 
-    print_time_delta(time()-tik)
+    print_time_delta(perf_counter() - tik)
     return metrics
 
 
@@ -296,5 +296,5 @@ def eval_signatures_seqwin(
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
-    logger.info(f' - Signature metrics added to {csv_path}')
+    logger.info(f'- Signature metrics added to {csv_path}')
     return metrics
