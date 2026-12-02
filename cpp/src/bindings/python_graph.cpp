@@ -1,16 +1,16 @@
 #include "bindings/python_classes.hpp"
-#include "bindings/python_bindings.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 
+#include "bindings/python_bindings.hpp"
 #include "seqwin/build.hpp"
 
 namespace py = pybind11;
@@ -74,7 +74,7 @@ py::array to_python(
     return to_numpy(graph.native()->*native_member, owner);
 }
 
-constexpr const char* graph_array_names[] = {
+constexpr std::array graph_array_names = {
     "kmers", "offsets", "prevalences", "hashes",
     "edges", "record_offsets", "assembly_nodes", "node_offsets"
 };
@@ -128,7 +128,7 @@ void GraphPython::save(const py::object& path) const {
     const auto directory = py::module_::import("pathlib").attr("Path")(path);
     const auto& graph = *native();
     const auto owner = py::cast(this, py::return_value_policy::reference);
-    const py::array arrays[] = {
+    const std::array arrays = {
         to_numpy(graph.nodes.kmers, owner),
         to_numpy(graph.nodes.offsets, owner),
         to_numpy(graph.nodes.prevalences, owner),

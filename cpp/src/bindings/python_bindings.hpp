@@ -9,7 +9,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 
-#include "seqwin/graph_view.hpp"
+#include "seqwin/array.hpp"
 
 namespace py = pybind11;
 

@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "seqwin/array.hpp"
 #include "seqwin/graph_view.hpp"
 #include "seqwin/signature.hpp"
 
@@ -61,7 +62,7 @@ struct RetainedNode {
  */
 struct QueryResults {
     /** Nodes that are endpoints of at least one retained edge. */
-    NoInitArray<RetainedNode> nodes;
+    Array<RetainedNode> nodes;
     /** Edges with sufficient weight and target prevalence at either endpoint. */
     std::vector<Edge> edges;
     /** Subgraphs represented by node indices of the original graph. */

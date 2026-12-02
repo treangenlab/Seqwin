@@ -1,5 +1,4 @@
 #include "bindings/python_classes.hpp"
-#include "bindings/python_bindings.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +13,8 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include "bindings/python_bindings.hpp"
+#include "seqwin/array.hpp"
 #include "seqwin/query.hpp"
 
 namespace py = pybind11;
@@ -141,7 +142,7 @@ void bind_python_classes(py::module_& module) {
                     throw std::runtime_error("Invalid QueryResults pickle state or version");
                 }
                 return QueryResults{
-                    bytes_to_array<NoInitArray<RetainedNode>>(state[1].cast<py::bytes>(), "nodes"),
+                    bytes_to_array<Array<RetainedNode>>(state[1].cast<py::bytes>(), "nodes"),
                     bytes_to_array<std::vector<Edge>>(state[2].cast<py::bytes>(), "edges"),
                     state[3].cast<std::vector<Subgraph>>(),
                     state[4].cast<std::vector<Signature>>(),

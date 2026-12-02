@@ -14,6 +14,7 @@
 
 #include <ankerl/unordered_dense.h>
 
+#include "seqwin/array.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/fasta_reader.hpp"
 #include "utils/logging.hpp"
@@ -179,11 +180,11 @@ std::optional<Signature> extract_worker(
         return std::nullopt;
     }
     // Target k-mers of the current subgraph
-    std::vector<SubgraphKmer> sg_kmers;
-    sg_kmers.reserve(n_kmers);
+    Array<SubgraphKmer> sg_kmers(n_kmers);
+    std::size_t kmer_i = 0;
     for (const auto& range : ranges) {
         for (const auto* kmer = range.begin; kmer != range.end; ++kmer) {
-            sg_kmers.push_back({range.node_idx, kmer->record_idx, kmer->pos});
+            sg_kmers[kmer_i++] = {range.node_idx, kmer->record_idx, kmer->pos};
         }
     }
     std::vector<KmerRange>().swap(ranges);
@@ -357,7 +358,7 @@ void fetch_signature_sequences(
     log_python(
         "- Fetching signature sequences (", groups.size(), " assemblies to be loaded)..."
     );
-    std::vector<FastaRecord> fasta_records(signatures.size());
+    Array<FastaRecord> fasta_records(signatures.size());
     pool.parallel_for(groups.size(), [&](std::size_t group_idx) {
         const auto& group = groups[group_idx];
         const auto records = read_fasta(assembly_paths[group.assembly_idx]);
@@ -459,7 +460,7 @@ std::vector<Signature> extract_signatures(
         }
     }
 
-    std::vector<std::optional<Signature>> extracted(subgraphs.size());
+    Array<std::optional<Signature>> extracted(subgraphs.size());
     pool.parallel_for(subgraphs.size(), [&](std::size_t subgraph_idx) {
         extracted[subgraph_idx] = extract_worker(
             subgraph_idx,

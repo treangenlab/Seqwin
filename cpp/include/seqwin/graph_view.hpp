@@ -3,35 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
 
 namespace seqwin {
-
-/**
- * @brief Read-only, non-owning view over a contiguous array.
- *
- * The underlying array must remain valid for the lifetime of the view.
- */
-template <typename T>
-class ArrayView {
-public:
-    ArrayView(const T* data, std::size_t size) noexcept
-        : data_(data)
-        , size_(size)
-    {}
-
-    const T* data() const noexcept { return data_; }
-    std::size_t size() const noexcept { return size_; }
-    bool empty() const noexcept { return size_ == 0; }
-
-    const T& operator[](std::size_t i) const noexcept { return data_[i]; }
-    const T* begin() const noexcept { return data_; }
-    const T* end() const noexcept { return size_ == 0 ? data_ : data_ + size_; }
-
-private:
-    const T* data_;
-    std::size_t size_;
-};
 
 /**
  * @brief Read-only, non-owning view of the parallel node arrays in `Nodes`.

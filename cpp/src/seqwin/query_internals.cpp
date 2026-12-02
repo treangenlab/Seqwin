@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "seqwin/array.hpp"
 #include "seqwin/query.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/logging.hpp"
@@ -44,7 +45,7 @@ TargetPrevalences build_target_prevalences(
             }
         }
     }
-    NoInitArray<Counter> counts(prevalences.size());
+    Array<Counter> counts(prevalences.size());
     pool.parallel_for_chunks(
         prevalences.size(), [&](std::size_t node_start, std::size_t node_stop, std::size_t
     ) {
@@ -151,7 +152,7 @@ GraphTopology prune_graph(
     std::vector<std::size_t> offsets;
     offsets.reserve(std::min(prevalences.size(), endpoints.size()) + 1);
     // Map endpoint indices to indices of retained nodes
-    NoInitArray<std::size_t> node_indices(endpoints.size());
+    Array<std::size_t> node_indices(endpoints.size());
     for (std::size_t i = 0; i < endpoints.size(); ++i) {
         if (i == 0 || endpoints[i].node != endpoints[i - 1].node) {
             offsets.push_back(i);
@@ -162,7 +163,7 @@ GraphTopology prune_graph(
 
     // The sorted endpoints array is parallel to neighbors
     // For each endpoint, recover the index of the opposite endpoint
-    NoInitArray<std::size_t> neighbors(endpoints.size());
+    Array<std::size_t> neighbors(endpoints.size());
     pool.parallel_for(endpoints.size(), [&](std::size_t i) {
         neighbors[i] = node_indices[endpoints[i].idx ^ 1];
     });
@@ -171,7 +172,7 @@ GraphTopology prune_graph(
     // Populate QueryResults::nodes and calculate n_tar_th
     std::size_t sum_n_tar = 0;
     double sum_presence = 0.0;
-    results.nodes = NoInitArray<RetainedNode>(offsets.size() - 1);
+    results.nodes = Array<RetainedNode>(offsets.size() - 1);
     target_prevalences.with([&](const auto& n_tar_at) {
         for (std::size_t i = 0; i < results.nodes.size(); ++i) {
             const auto node_idx = endpoints[offsets[i]].node;
@@ -219,7 +220,7 @@ GraphTopology prune_graph(
 
 void grow_subgraphs(
     const GraphTopology& graph,
-    const NoInitArray<RetainedNode>& nodes,
+    const Array<RetainedNode>& nodes,
     std::size_t total_tar,
     std::int64_t n_tar_th,
     std::int64_t n_neg_th,
@@ -241,7 +242,7 @@ void grow_subgraphs(
 
     // Nodes encountered in the current seed expansion are labeled with seed_epoch
     // Nodes accepted in any of the subgraphs are labeled with used
-    std::vector<std::uint16_t> seen(nodes.size(), 0);
+    Array<std::uint16_t> seen(nodes.size(), 0);
     // Epoch for the current seed expansion, reset before reaching used
     std::uint16_t seed_epoch = 0;
     constexpr auto used = std::numeric_limits<std::uint16_t>::max();

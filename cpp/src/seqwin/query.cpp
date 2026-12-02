@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "seqwin/array.hpp"
 #include "seqwin/query_internals.hpp"
 #include "utils/logging.hpp"
 
@@ -54,7 +55,7 @@ void calculate_thresholds(
  * prevalence among retained nodes whose target prevalence is at least `n_tar_th`.
  */
 std::size_t get_n_neg_th(
-    const NoInitArray<RetainedNode>& nodes,
+    const Array<RetainedNode>& nodes,
     std::size_t n_tar_th,
     double neg_rank,
     std::optional<std::size_t> n_neg_th

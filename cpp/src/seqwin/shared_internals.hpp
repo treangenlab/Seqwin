@@ -9,7 +9,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "seqwin/graph.hpp"
+#include "seqwin/array.hpp"
 #include "utils/thread_pool.hpp"
 
 namespace seqwin::internal {
@@ -64,11 +64,11 @@ void lsd_radix_sort(
     static constexpr std::size_t bucket_count = 65536;
     static constexpr std::uint64_t bucket_mask = bucket_count - 1;
 
-    NoInitArray<T> buf(n);
+    Array<T> buf(n);
     auto* src = values.data();
     auto* dst = buf.data();
     // Zeroed before every radix pass
-    NoInitArray<std::size_t> counts(pool.size() * bucket_count);
+    Array<std::size_t> counts(pool.size() * bucket_count);
 
     for (std::size_t shift = 0; shift < 64; shift += 16) {
         std::fill(counts.begin(), counts.end(), 0);
