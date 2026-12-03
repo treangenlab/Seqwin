@@ -24,21 +24,24 @@ struct IndexRange {
 };
 
 /**
- * @brief Stable parallel LSD radix sort over an unsigned 64-bit key.
+ * @brief Stable parallel LSD radix sort over an unsigned integral key.
  *
- * Sorts `values` in place according to the key returned by `key`.
+ * Sorts `values` in place, skipping digits that are uniform across all keys.
+ * Sorting an `Array<T>` may change its allocation, invalidating pointers,
+ * references, and iterators to its elements.
+ *
  * Use `ThreadPool(1)` to execute synchronously on the calling thread.
  *
  * Requirements:
  * @li `Container` provides mutable `data()` and `size()`.
  * @li Elements are default-constructible and copy-assignable.
- * @li Keys are unsigned 64-bit integral values.
+ * @li Keys are unsigned integral values of up to 64 bits, excluding `bool`.
  *
  * @tparam RadixBits Number of key bits per pass, from 1 to 16 (default 16).
  * @tparam Container Mutable contiguous container type.
  * @tparam KeyFn Key-extractor type accepted by `std::invoke`.
  * @param values Container to sort in place.
- * @param key Extractor returning the unsigned 64-bit key for an element.
+ * @param key Extractor returning the unsigned key for an element.
  * @param ascending If `true`, sort in ascending key order; otherwise sort in descending key order.
  * @param pool Thread pool.
  */
@@ -56,34 +59,73 @@ void lsd_radix_sort(
     >>;
     static_assert(std::is_integral_v<KeyType>, "Radix-sort keys must be integral");
     static_assert(std::is_unsigned_v<KeyType>, "Radix-sort keys must be unsigned");
-    static_assert(sizeof(KeyType) == 8, "Radix-sort keys must be exactly 64 bits");
-    static_assert(std::numeric_limits<KeyType>::digits == 64, "Radix-sort keys must be exactly 64 bits");
+    static_assert(!std::is_same_v<KeyType, bool>, "Radix-sort keys must not be bool");
+    static constexpr std::size_t key_bits = std::numeric_limits<KeyType>::digits;
+    static_assert(key_bits <= 64, "Radix-sort keys must fit in 64 bits");
 
     const std::size_t n = values.size();
     if (n < 2) {
         return;
     }
 
-    static constexpr std::size_t bucket_count = std::size_t{1} << RadixBits;
-    static constexpr std::uint64_t bucket_mask = bucket_count - 1;
+    static constexpr std::size_t max_bucket_count = std::size_t{1} << std::min(RadixBits, key_bits);
+    auto* src = values.data();
+    const std::size_t n_chunks = std::min(pool.size(), n);
+    Array<std::size_t> counts(n_chunks * max_bucket_count, 0);
+    Array<KeyType> chunk_ors(n_chunks);
+    Array<KeyType> chunk_ands(n_chunks);
+
+    // Identify varying bits while counting the first digit
+    pool.parallel_for_chunks(n, [&](std::size_t start, std::size_t stop, std::size_t chunk_id) {
+        auto* local_counts = counts.data() + chunk_id * max_bucket_count;
+        KeyType local_or = 0;
+        KeyType local_and = std::numeric_limits<KeyType>::max();
+        for (std::size_t i = start; i < stop; ++i) {
+            const auto value = std::invoke(key, static_cast<const T&>(src[i]));
+            local_or |= value;
+            local_and &= value;
+            ++local_counts[static_cast<std::size_t>(value & (max_bucket_count - 1))];
+        }
+        chunk_ors[chunk_id] = local_or;
+        chunk_ands[chunk_id] = local_and;
+    });
+
+    KeyType key_or = 0;
+    KeyType key_and = std::numeric_limits<KeyType>::max();
+    for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
+        key_or |= chunk_ors[chunk_id];
+        key_and &= chunk_ands[chunk_id];
+    }
+    const KeyType varying_bits = key_or ^ key_and;
+    if (varying_bits == 0) {
+        return;
+    }
+    std::size_t effective_key_bits = 0;
+    for (auto bits = varying_bits; bits != 0; bits >>= 1) {
+        ++effective_key_bits;
+    }
 
     Array<T> buf(n);
-    auto* src = values.data();
     auto* dst = buf.data();
-    const std::size_t n_chunks = std::min(pool.size(), n);
-    // Zeroed before every radix pass
-    Array<std::size_t> counts(n_chunks * bucket_count);
-
-    for (std::size_t shift = 0; shift < 64; shift += RadixBits) {
-        std::fill(counts.begin(), counts.end(), 0);
-
-        pool.parallel_for_chunks(n, [&](std::size_t start, std::size_t stop, std::size_t chunk_id) {
-            auto* local_counts = counts.data() + chunk_id * bucket_count;
-            for (std::size_t i = start; i < stop; ++i) {
-                const auto bucket = (std::invoke(key, static_cast<const T&>(src[i])) >> shift) & bucket_mask;
-                ++local_counts[static_cast<std::size_t>(bucket)];
-            }
-        });
+    for (std::size_t shift = 0; shift < effective_key_bits; shift += RadixBits) {
+        // The first histogram uses the full digit even if fewer bits vary
+        const auto remaining_bits = shift == 0 ? key_bits : effective_key_bits - shift;
+        const auto bucket_count = std::size_t{1} << std::min(RadixBits, remaining_bits);
+        const std::uint64_t bucket_mask = bucket_count - 1;
+        if (((varying_bits >> shift) & bucket_mask) == 0) {
+            continue;
+        }
+        if (shift != 0) {
+            std::fill_n(counts.data(), n_chunks * bucket_count, 0);
+            pool.parallel_for_chunks(n, [&](std::size_t start, std::size_t stop, std::size_t chunk_id) {
+                auto* local_counts = counts.data() + chunk_id * bucket_count;
+                for (std::size_t i = start; i < stop; ++i) {
+                    const auto value = std::invoke(key, static_cast<const T&>(src[i]));
+                    const auto bucket = (value >> shift) & bucket_mask;
+                    ++local_counts[static_cast<std::size_t>(bucket)];
+                }
+            });
+        }
 
         // Assign offsets in input chunk order to preserve stability within each bucket
         std::size_t cursor = 0;
@@ -109,12 +151,16 @@ void lsd_radix_sort(
         std::swap(src, dst);
     }
     if (src == buf.data()) {
-        std::copy_n(src, n, values.data());
+        if constexpr (std::is_same_v<Container, Array<T>>) {
+            values.swap(buf);
+        } else {
+            std::copy_n(src, n, values.data());
+        }
     }
 }
 
 /**
- * @brief Stable parallel LSD radix sort over an unsigned 64-bit key in ascending order.
+ * @brief Stable parallel LSD radix sort over an unsigned integral key in ascending order.
  *
  * @tparam RadixBits Number of key bits per pass, from 1 to 16 (default 16).
  */
@@ -128,7 +174,7 @@ void lsd_radix_sort(
 }
 
 /**
- * @brief Stable parallel LSD radix sort of unsigned 64-bit scalar values in ascending order.
+ * @brief Stable parallel LSD radix sort of unsigned integral values in ascending order.
  *
  * @tparam RadixBits Number of key bits per pass, from 1 to 16 (default 16).
  */
@@ -144,7 +190,7 @@ void lsd_radix_sort(
 }
 
 /**
- * @brief Stable serial LSD radix sort over an unsigned 64-bit key in ascending order.
+ * @brief Stable serial LSD radix sort over an unsigned integral key in ascending order.
  *
  * @tparam RadixBits Number of key bits per pass, from 1 to 16 (default 16).
  */

@@ -456,8 +456,10 @@ static Array<Edge> merge_edges(
     });
     worker_edges.reset();
 
-    // Sort by descending weight
-    lsd_radix_sort(edges, &Edge::weight, false, pool);
+    // Sort by descending weight, bounded by the uint32 assembly count
+    lsd_radix_sort(edges, [](const Edge& edge) noexcept {
+        return static_cast<std::uint32_t>(edge.weight);
+    }, false, pool);
     return edges;
 }
 
