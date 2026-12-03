@@ -54,29 +54,62 @@ std::vector<FastaRecord> read_fasta_core(
     std::string_view line;
     FastaRecord current;
     bool have_current = false;
+    std::size_t line_number = 0;
+    std::size_t header_line = 0;
+
+    auto finish_record = [&]() {
+        if (current.sequence.empty()) {
+            throw std::runtime_error(
+                "Invalid FASTA: empty sequence for record '" + current.id + "' in " +
+                path + " at line " + std::to_string(header_line)
+            );
+        }
+        records.push_back(std::move(current));
+    };
 
     while (next_line(line)) {
+        ++line_number;
         if (!line.empty() && line.back() == '\r') {
             line.remove_suffix(1);
         }
 
-        if (line.empty() || is_ascii_whitespace_only(line)) {
+        if (line.empty()) {
+            continue;
+        }
+        if (line.find('\0') != std::string_view::npos) {
+            const std::string record = have_current && line[0] != '>'
+                ? " in sequence for record '" + current.id + "'"
+                : "";
+            throw std::runtime_error(
+                "Invalid FASTA: embedded null byte" + record + " in " + path +
+                " at line " + std::to_string(line_number)
+            );
+        }
+        if (is_ascii_whitespace_only(line)) {
             continue;
         }
         if (line[0] == '>') {
             if (have_current) {
-                records.push_back(std::move(current));
+                finish_record();
                 current = FastaRecord{};
             }
             current.id = extract_id(line.substr(1));
+            if (current.id.empty()) {
+                throw std::runtime_error(
+                    "Invalid FASTA: empty record ID in " + path +
+                    " at line " + std::to_string(line_number)
+                );
+            }
             current.sequence.clear();
+            header_line = line_number;
             have_current = true;
             continue;
         }
 
         if (!have_current) {
             throw std::runtime_error(
-                "Invalid FASTA: sequence encountered before header in " + path
+                "Invalid FASTA: sequence encountered before header in " + path +
+                " at line " + std::to_string(line_number)
             );
         }
 
@@ -99,7 +132,7 @@ std::vector<FastaRecord> read_fasta_core(
     }
 
     if (have_current) {
-        records.push_back(std::move(current));
+        finish_record();
     }
 
     return records;
@@ -125,13 +158,13 @@ std::vector<FastaRecord> read_plain_fasta(const std::string& path) {
 }
 
 std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
-    gzFile raw_gz = gzopen(path.c_str(), "rb");
+    gzFile raw_gz = gzopen(path.c_str(), "rbG");
     if (raw_gz == nullptr) {
         throw std::runtime_error("Unable to open gzip FASTA: " + path);
     }
 
     struct GzCloser {
-        void operator()(gzFile_s* f) const {
+        void operator()(gzFile_s* f) const noexcept {
             if (f != nullptr) {
                 gzclose(reinterpret_cast<gzFile>(f));
             }
@@ -154,16 +187,17 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
             return;
         }
 
-        int bytes = gzread(
+        const int bytes = gzread(
             reinterpret_cast<gzFile>(gz.get()),
             buf.data(),
             static_cast<unsigned int>(buf.size())
         );
-        if (bytes < 0) {
-            int errnum = 0;
-            const char* err = gzerror(reinterpret_cast<gzFile>(gz.get()), &errnum);
+        int errnum = Z_OK;
+        const char* err = gzerror(reinterpret_cast<gzFile>(gz.get()), &errnum);
+        if (bytes < 0 || errnum != Z_OK) {
             throw std::runtime_error(
-                "gzip read error for " + path + ": " + (err ? err : "unknown")
+                "gzip read error for " + path + " (zlib " + std::to_string(errnum) + "): " +
+                (err && *err ? err : "unknown")
             );
         }
         if (bytes == 0) {
@@ -173,7 +207,7 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
         carry.append(buf.data(), static_cast<std::size_t>(bytes));
     };
 
-    return read_fasta_core(path, [&](std::string_view& line) -> bool {
+    auto records = read_fasta_core(path, [&](std::string_view& line) -> bool {
         for (;;) {
             if (line_start > gz_read_buf_size && line_start >= carry.size() / 2) {
                 carry.erase(0, line_start);
@@ -220,6 +254,14 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
             }
         }
     });
+    const int status = gzclose(reinterpret_cast<gzFile>(gz.release()));
+    if (status != Z_OK) {
+        throw std::runtime_error(
+            "gzip close error for " + path + " (zlib " + std::to_string(status) + "): " +
+            zError(status)
+        );
+    }
+    return records;
 }
 
 } // namespace
