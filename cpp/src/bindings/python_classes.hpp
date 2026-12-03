@@ -5,7 +5,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 
-#include "seqwin/graph_view.hpp"
+#include "seqwin/graph.hpp"
 
 namespace seqwin::bindings {
 

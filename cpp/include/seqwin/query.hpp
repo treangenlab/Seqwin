@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "seqwin/array.hpp"
-#include "seqwin/graph_view.hpp"
+#include "seqwin/graph.hpp"
 #include "seqwin/signature.hpp"
 
 namespace seqwin {
