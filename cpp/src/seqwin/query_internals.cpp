@@ -146,7 +146,7 @@ GraphTopology prune_graph(
             }
         }
     });
-    lsd_radix_sort(endpoints, &Endpoint::node, pool);
+    lsd_radix_sort<11>(endpoints, &Endpoint::node, pool);
 
     // Offsets into the neighbors array
     std::vector<std::size_t> offsets;

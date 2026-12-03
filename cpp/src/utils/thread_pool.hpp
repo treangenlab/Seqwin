@@ -17,6 +17,10 @@ namespace seqwin::internal {
 /**
  * @brief Simple fixed-size worker pool for parallel item and range processing.
  *
+ * A pool with `size() == 1` executes callbacks synchronously on the thread
+ * calling `parallel_for()` or `parallel_for_chunks()`, without starting a worker
+ * thread. Larger pools execute callbacks on worker threads.
+ *
  * Calls that submit work to the same pool must not overlap, and callbacks must
  * not recursively submit work to the same pool.
  */
@@ -25,6 +29,9 @@ public:
     explicit ThreadPool(std::size_t n_workers)
         : n_workers_(std::max<std::size_t>(1, n_workers))
     {
+        if (n_workers_ == 1) {
+            return;
+        }
         workers_.reserve(n_workers_);
         try {
             for (std::size_t i = 0; i < n_workers_; ++i) {
@@ -39,7 +46,9 @@ public:
     }
 
     ~ThreadPool() {
-        stop_workers();
+        if (n_workers_ > 1) {
+            stop_workers();
+        }
     }
 
     ThreadPool(const ThreadPool&) = delete;
@@ -50,15 +59,16 @@ public:
     /**
      * @brief Run a function for every item in `[0, n_items)`.
      *
-     * Work is scheduled in contiguous chunks, but the callable is invoked for each
+     * Work is divided into contiguous chunks, but the callable is invoked for each
      * item and receives either `(item_index)` or `(item_index, chunk_id)`. The
      * `chunk_id` identifies the logical partition assigned by the scheduler, not
      * necessarily the physical thread executing it. Multiple item callbacks can
      * therefore share the same `chunk_id`. Chunk IDs are contiguous from zero and
      * always less than `size()`.
      *
-     * Any exception thrown while processing an item is captured and rethrown on
-     * the calling thread.
+     * With `size() == 1`, items are processed in index order on the calling
+     * thread with chunk ID zero, and exceptions propagate directly. With more
+     * workers, exceptions are captured and rethrown on the calling thread.
      *
      * @tparam Fn Callable type.
      * @param n_items Number of items in the range.
@@ -70,12 +80,29 @@ public:
         Fn&& fn
     ) {
         using FnType = std::decay_t<Fn>;
+        constexpr bool with_chunk_id = std::is_invocable_v<FnType&, std::size_t, std::size_t>;
         static_assert(
-            std::is_invocable_v<FnType&, std::size_t> ||
-            std::is_invocable_v<FnType&, std::size_t, std::size_t>,
+            with_chunk_id || std::is_invocable_v<FnType&, std::size_t>,
             "parallel_for callback must accept (item_index) or (item_index, chunk_id)"
         );
         if (n_items == 0) {
+            return;
+        }
+        if (n_workers_ == 1) {
+            constexpr bool directly_invocable = with_chunk_id
+                ? std::is_invocable_v<Fn&, std::size_t&, std::size_t&>
+                : std::is_invocable_v<Fn&, std::size_t&>;
+            // Match the worker path's ability to invoke mutable copies of const callables
+            using SerialFn = std::conditional_t<directly_invocable, Fn&, FnType>;
+            SerialFn item_fn(fn);
+            std::size_t chunk_id = 0;
+            for (std::size_t i = 0; i < n_items; ++i) {
+                if constexpr (with_chunk_id) {
+                    std::invoke(item_fn, i, chunk_id);
+                } else {
+                    std::invoke(item_fn, i);
+                }
+            }
             return;
         }
 
@@ -84,7 +111,7 @@ public:
             std::size_t start, std::size_t stop, std::size_t chunk_id
         ) {
             for (std::size_t i = start; i < stop; ++i) {
-                if constexpr (std::is_invocable_v<FnType&, std::size_t, std::size_t>) {
+                if constexpr (with_chunk_id) {
                     std::invoke(*item_fn, i, chunk_id);
                 } else {
                     std::invoke(*item_fn, i);
@@ -102,8 +129,9 @@ public:
      * executing it. Chunk IDs are contiguous from zero and always less than
      * `size()`.
      *
-     * Any exception thrown while processing a chunk is captured and rethrown on
-     * the calling thread.
+     * With `size() == 1`, a non-empty range is passed as a single chunk with ID
+     * zero on the calling thread, and exceptions propagate directly. With more
+     * workers, exceptions are captured and rethrown on the calling thread.
      *
      * @tparam Fn Callable type.
      * @param n_items Number of items in the range.
@@ -120,6 +148,14 @@ public:
             "parallel_for_chunks callback must accept (start, stop, chunk_id)"
         );
         if (n_items == 0) {
+            return;
+        }
+        if (n_workers_ == 1) {
+            using SerialFn = std::conditional_t<
+                std::is_invocable_v<Fn&, std::size_t, std::size_t, std::size_t>, Fn&, FnType
+            >;
+            SerialFn chunk_fn(fn);
+            std::invoke(chunk_fn, std::size_t{0}, std::size_t{n_items}, std::size_t{0});
             return;
         }
 

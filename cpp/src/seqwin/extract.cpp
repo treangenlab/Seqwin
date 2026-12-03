@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -188,12 +189,8 @@ std::optional<Signature> extract_worker(
         }
     }
     std::vector<KmerRange>().swap(ranges);
-    std::sort(sg_kmers.begin(), sg_kmers.end(), [](const auto& a, const auto& b) {
-        if (a.record_idx != b.record_idx) {
-            return a.record_idx < b.record_idx;
-        } else {
-            return a.pos < b.pos;
-        }
+    lsd_radix_sort<11>(sg_kmers, [](const SubgraphKmer& kmer) noexcept {
+        return (std::uint64_t{kmer.record_idx} << 32) | kmer.pos;
     });
 
     // Count the canonical order of the longest k-mer run in each target assembly
