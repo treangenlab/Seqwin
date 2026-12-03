@@ -11,11 +11,9 @@ from _query_helpers import EDGE_DTYPE, KMER_DTYPE, _arrays, _query, _graph, _inp
 
 
 def _signature_values(signature):
-    location = signature.location
     return (
-        signature.subgraph_idx, signature.n_tar,
-        location.assembly_idx, location.record_idx, location.start, location.stop,
-        location.n_kmers, location.n_repeats,
+        signature.subgraph_idx, signature.n_tar, signature.assembly_idx, signature.record_idx,
+        signature.start, signature.stop, signature.n_kmers, signature.n_repeats,
     )
 
 
@@ -42,7 +40,7 @@ def test_native_query_preserves_ranges_and_indices_in_serial_and_parallel(tmp_pa
     assert len(signatures) == 1
     signature = signatures[0]
     assert signature.subgraph_idx == 0
-    assert signature.location.stop - signature.location.start == 5
+    assert signature.stop - signature.start == 5
     assert signature.n_tar == 2
 
     parallel = _query(tmp_path, n_cpu=4)
@@ -253,8 +251,8 @@ def test_original_indices_are_preserved_after_isolated_node_removal(tmp_path):
     np.testing.assert_array_equal(retained_edges, edges)
     assert subgraphs == [[1, 2]]
     assert len(signatures) == 1
-    assert signatures[0].location.stop - signatures[0].location.start == 5
-    assert signatures[0].location.n_kmers == 2
+    assert signatures[0].stop - signatures[0].start == 5
+    assert signatures[0].n_kmers == 2
 
 
 def test_retained_arrays_keep_native_owner_alive(tmp_path):
@@ -291,12 +289,9 @@ def test_native_results_pickle_round_trip(tmp_path):
     assert list(map(_signature_values, restored.signatures)) == list(map(_signature_values, signatures))
 
     signature = signatures[0]
+    assert signature.__getstate__() == (1, *_signature_values(signature))
     restored_signature = pickle.loads(pickle.dumps(signature, protocol=5))
     assert _signature_values(restored_signature) == _signature_values(signature)
-
-    restored_location = pickle.loads(pickle.dumps(signature.location, protocol=5))
-    for name in ('assembly_idx', 'record_idx', 'start', 'stop', 'n_kmers', 'n_repeats'):
-        assert getattr(restored_location, name) == getattr(signature.location, name)
 
 
 def test_target_prevalences_include_non_target_only_nodes_and_exclude_isolated_nodes(tmp_path):

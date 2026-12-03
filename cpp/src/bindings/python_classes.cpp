@@ -158,17 +158,21 @@ void bind_python_classes(py::module_& module) {
         ))
         .attr("__module__") = public_module;
 
-    py::class_<SubgraphLoc>(module, "SubgraphLoc")
-        .def_readonly("assembly_idx", &SubgraphLoc::assembly_idx)
-        .def_readonly("record_idx", &SubgraphLoc::record_idx)
-        .def_readonly("start", &SubgraphLoc::start)
-        .def_readonly("stop", &SubgraphLoc::stop)
-        .def_readonly("n_kmers", &SubgraphLoc::n_kmers)
-        .def_readonly("n_repeats", &SubgraphLoc::n_repeats)
+    py::class_<Signature>(module, "Signature")
+        .def_readonly("subgraph_idx", &Signature::subgraph_idx)
+        .def_readonly("n_tar", &Signature::n_tar)
+        .def_readonly("assembly_idx", &Signature::assembly_idx)
+        .def_readonly("record_idx", &Signature::record_idx)
+        .def_readonly("start", &Signature::start)
+        .def_readonly("stop", &Signature::stop)
+        .def_readonly("n_kmers", &Signature::n_kmers)
+        .def_readonly("n_repeats", &Signature::n_repeats)
         .def(py::pickle(
-            [](const SubgraphLoc& value) {
+            [](const Signature& value) {
                 return py::make_tuple(
                     pickle_version,
+                    value.subgraph_idx,
+                    value.n_tar,
                     value.assembly_idx,
                     value.record_idx,
                     value.start,
@@ -178,42 +182,18 @@ void bind_python_classes(py::module_& module) {
                 );
             },
             [](const py::tuple& state) {
-                if (state.size() != 7 || state[0].cast<int>() != pickle_version) {
-                    throw std::runtime_error("Invalid SubgraphLoc pickle state or version");
+                if (state.size() != 9 || state[0].cast<int>() != pickle_version) {
+                    throw std::runtime_error("Invalid Signature pickle state or version");
                 }
-                return SubgraphLoc{
+                return Signature{
                     state[1].cast<std::size_t>(),
                     state[2].cast<std::size_t>(),
                     state[3].cast<std::size_t>(),
                     state[4].cast<std::size_t>(),
                     state[5].cast<std::size_t>(),
-                    state[6].cast<std::size_t>()
-                };
-            }
-        ))
-        .attr("__module__") = public_module;
-
-    py::class_<Signature>(module, "Signature")
-        .def_readonly("subgraph_idx", &Signature::subgraph_idx)
-        .def_readonly("location", &Signature::location)
-        .def_readonly("n_tar", &Signature::n_tar)
-        .def(py::pickle(
-            [](const Signature& value) {
-                return py::make_tuple(
-                    pickle_version,
-                    value.subgraph_idx,
-                    value.location,
-                    value.n_tar
-                );
-            },
-            [](const py::tuple& state) {
-                if (state.size() != 4 || state[0].cast<int>() != pickle_version) {
-                    throw std::runtime_error("Invalid Signature pickle state or version");
-                }
-                return Signature{
-                    state[1].cast<std::size_t>(),
-                    state[2].cast<SubgraphLoc>(),
-                    state[3].cast<std::size_t>()
+                    state[6].cast<std::size_t>(),
+                    state[7].cast<std::size_t>(),
+                    state[8].cast<std::size_t>()
                 };
             }
         ))
