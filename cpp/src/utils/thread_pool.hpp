@@ -111,7 +111,8 @@ public:
             std::size_t start, std::size_t stop, std::size_t chunk_id
         ) {
             for (std::size_t i = start; i < stop; ++i) {
-                if constexpr (with_chunk_id) {
+                // Using with_chunk_id inside this lambda fails to compile on MSVC
+                if constexpr (std::is_invocable_v<FnType&, std::size_t, std::size_t>) {
                     std::invoke(*item_fn, i, chunk_id);
                 } else {
                     std::invoke(*item_fn, i);
