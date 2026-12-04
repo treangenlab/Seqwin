@@ -12,10 +12,9 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
+#include "utils/thread_pool.hpp"
 
 namespace seqwin::internal {
-
-class ThreadPool;
 
 /**
  * @brief Worker-local k-mer graph node used in low-memory mode.
@@ -163,15 +162,16 @@ using KmerMaps = Array<KmerMap>;
 /**
  * @brief Merge worker-local k-mer graphs into a single graph.
  *
- * @param graphs Worker-local graphs produced during parallel graph construction.
- * @param n_assemblies Total number of input assemblies.
- * @param pool Thread pool used for parallel merge steps.
- * @param low_memory If True, return k-mer position metadata to build `kmers` in the second pass.
- * @return Merged k-mer graph and k-mer maps. The second item is empty in standard mode.
+ * In standard mode, materializes `graph.nodes.kmers`.
+ * In low-memory mode, returns per-worker k-mer maps for second-pass recomputation.
+ *
+ * Edges are merged before k-mer materialization or map construction to reduce peak memory.
+ * Worker-local arrays are released as they are consumed.
  */
-std::pair<Graph, KmerMaps> merge_worker_graphs(
+KmerMaps merge_worker_graphs(
     Array<WorkerGraph>& graphs,
     std::size_t n_assemblies,
+    Graph& graph,
     ThreadPool& pool,
     bool low_memory
 );

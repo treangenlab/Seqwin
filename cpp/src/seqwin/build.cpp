@@ -442,9 +442,11 @@ Graph build(
     // Release retained allocator pages of destroyed worker maps
     internal::trim_heap();
 
-    auto [graph, kmer_maps] = internal::merge_worker_graphs(
+    Graph graph;
+    auto kmer_maps = internal::merge_worker_graphs(
         graphs,
         n_assemblies,
+        graph,
         pool,
         low_memory
     );
@@ -468,7 +470,7 @@ Graph build(
     internal::build_assembly_nodes(graph, pool);
     internal::trim_heap();
 
-    return std::move(graph);
+    return graph;
 }
 
 } // namespace seqwin
