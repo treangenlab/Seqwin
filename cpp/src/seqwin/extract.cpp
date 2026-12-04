@@ -152,8 +152,8 @@ std::optional<Signature> extract_worker(
         const auto* begin = kmers.begin() + start;
         const auto* end = kmers.begin() + stop;
         if (
-            begin->record_idx < record_offsets[0] ||
-            (end - 1)->record_idx >= record_offsets[record_offsets.size() - 1]
+            begin->record_idx < record_offsets.front() ||
+            (end - 1)->record_idx >= record_offsets.back()
         ) {
             throw std::invalid_argument("k-mer record_idx is outside record_offsets");
         }
@@ -197,6 +197,9 @@ std::optional<Signature> extract_worker(
     lsd_radix_sort<11>(sg_kmers, [](const SubgraphKmer& kmer) noexcept {
         return (std::uint64_t{kmer.record_idx} << 32) | kmer.pos;
     });
+    if (sg_kmers.back().record_idx >= record_offsets.back()) {
+        throw std::invalid_argument("k-mer record_idx is outside record_offsets");
+    }
 
     // Count the canonical order of the longest k-mer run in each target assembly
     OrderMap order_counts;

@@ -57,8 +57,8 @@ public:
     T* data() noexcept { return data_.get(); }
     const T* data() const noexcept { return data_.get(); }
     T* begin() noexcept { return data_.get(); }
-    T* end() noexcept { return data_.get() + size_; }
     const T* begin() const noexcept { return data_.get(); }
+    T* end() noexcept { return data_.get() + size_; }
     const T* end() const noexcept { return data_.get() + size_; }
     const T* cbegin() const noexcept { return data_.get(); }
     const T* cend() const noexcept { return data_.get() + size_; }
@@ -96,18 +96,26 @@ private:
 template <typename T>
 class ArrayView {
 public:
+    using value_type = T;
+
     ArrayView(const T* data, std::size_t size) noexcept
         : data_(data)
         , size_(size)
     {}
 
-    const T* data() const noexcept { return data_; }
     std::size_t size() const noexcept { return size_; }
     bool empty() const noexcept { return size_ == 0; }
 
-    const T& operator[](std::size_t i) const noexcept { return data_[i]; }
+    const T* data() const noexcept { return data_; }
     const T* begin() const noexcept { return data_; }
     const T* end() const noexcept { return size_ == 0 ? data_ : data_ + size_; }
+    const T* cbegin() const noexcept { return begin(); }
+    const T* cend() const noexcept { return end(); }
+
+    const T& operator[](std::size_t i) const noexcept { return data_[i]; }
+
+    const T& front() const noexcept { return data_[0]; }
+    const T& back() const noexcept { return data_[size_ - 1]; }
 
 private:
     const T* data_;
