@@ -9,8 +9,9 @@
 #include <variant>
 #include <vector>
 
+#include "seqwin/array.hpp"
+#include "seqwin/graph.hpp"
 #include "seqwin/query.hpp"
-#include "seqwin/graph_view.hpp"
 #include "utils/thread_pool.hpp"
 
 namespace seqwin::internal {
@@ -26,7 +27,7 @@ class TargetPrevalences {
 public:
     template <typename Counter>
     TargetPrevalences(
-        NoInitArray<Counter>&& counts,
+        Array<Counter>&& counts,
         bool count_targets,
         ArrayView<std::uint32_t> prevalences
     )
@@ -69,9 +70,9 @@ public:
 
 private:
     std::variant<
-        NoInitArray<std::uint8_t>,
-        NoInitArray<std::uint16_t>,
-        NoInitArray<std::uint32_t>
+        Array<std::uint8_t>,
+        Array<std::uint16_t>,
+        Array<std::uint32_t>
     > counts_;
     bool count_targets_;
     ArrayView<std::uint32_t> prevalences_;
@@ -85,7 +86,7 @@ class GraphTopology {
 public:
     GraphTopology(
         std::vector<std::size_t>&& offsets,
-        NoInitArray<std::size_t>&& neighbors
+        Array<std::size_t>&& neighbors
     )
         : offsets_(std::move(offsets))
         , neighbors_(std::move(neighbors))
@@ -124,7 +125,7 @@ public:
 
 private:
     std::vector<std::size_t> offsets_;
-    NoInitArray<std::size_t> neighbors_;
+    Array<std::size_t> neighbors_;
 };
 
 /**
@@ -186,7 +187,7 @@ GraphTopology prune_graph(
  */
 void grow_subgraphs(
     const GraphTopology& graph,
-    const NoInitArray<RetainedNode>& nodes,
+    const Array<RetainedNode>& nodes,
     std::size_t total_tar,
     std::int64_t n_tar_th,
     std::int64_t n_neg_th,

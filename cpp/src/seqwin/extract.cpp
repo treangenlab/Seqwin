@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -14,6 +15,7 @@
 
 #include <ankerl/unordered_dense.h>
 
+#include "seqwin/array.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/fasta_reader.hpp"
 #include "utils/logging.hpp"
@@ -43,7 +45,6 @@ struct SubgraphKmer {
 
 /**
  * @brief A consecutive k-mer run in the sorted `SubgraphKmer` array.
- * Used to recover `SubgraphLoc` of the representative.
  *
  * K-mers are consecutive when their positions in the same FASTA
  * record differ by at most the configured maximum gap.
@@ -52,17 +53,6 @@ struct KmerRun {
     std::size_t assembly_idx;
     const SubgraphKmer* begin;
     std::size_t n_repeats;
-};
-
-struct VectorHash {
-    std::uint64_t operator()(const std::vector<std::size_t>& values) const noexcept {
-        std::uint64_t hash = UINT64_C(0xcbf29ce484222325);
-        for (const auto value : values) {
-            hash ^= ankerl::unordered_dense::hash<std::size_t>{}(value);
-            hash *= UINT64_C(0x100000001b3);
-        }
-        return hash;
-    }
 };
 
 /**
@@ -74,7 +64,7 @@ struct VectorHash {
  * Counts and the first encountered run are stored separately for each orientation,
  * so that the representative can be selected from the majority orientation.
  */
-struct CanonicalCount {
+struct OrderCount {
     /** Number of target assemblies supporting the forward order. */
     std::size_t forward_count = 0;
     /** Number of target assemblies supporting the reverse order. */
@@ -89,6 +79,23 @@ struct CanonicalCount {
         return forward_count + reverse_count;
     }
 };
+
+struct OrderHash {
+    std::uint64_t operator()(const std::vector<std::size_t>& values) const noexcept {
+        std::uint64_t hash = UINT64_C(0xcbf29ce484222325);
+        for (const auto value : values) {
+            hash ^= ankerl::unordered_dense::hash<std::size_t>{}(value);
+            hash *= UINT64_C(0x100000001b3);
+        }
+        return hash;
+    }
+};
+
+using OrderMap = ankerl::unordered_dense::map<
+    std::vector<std::size_t>,
+    OrderCount,
+    OrderHash
+>;
 
 void write_csv_field(std::ostream& out, std::string_view value) {
     if (value.find_first_of(",\"\r\n") == std::string_view::npos) {
@@ -145,8 +152,8 @@ std::optional<Signature> extract_worker(
         const auto* begin = kmers.begin() + start;
         const auto* end = kmers.begin() + stop;
         if (
-            begin->record_idx < record_offsets[0] ||
-            (end - 1)->record_idx >= record_offsets[record_offsets.size() - 1]
+            begin->record_idx < record_offsets.front() ||
+            (end - 1)->record_idx >= record_offsets.back()
         ) {
             throw std::invalid_argument("k-mer record_idx is outside record_offsets");
         }
@@ -179,30 +186,25 @@ std::optional<Signature> extract_worker(
         return std::nullopt;
     }
     // Target k-mers of the current subgraph
-    std::vector<SubgraphKmer> sg_kmers;
-    sg_kmers.reserve(n_kmers);
+    Array<SubgraphKmer> sg_kmers(n_kmers);
+    std::size_t kmer_i = 0;
     for (const auto& range : ranges) {
         for (const auto* kmer = range.begin; kmer != range.end; ++kmer) {
-            sg_kmers.push_back({range.node_idx, kmer->record_idx, kmer->pos});
+            sg_kmers[kmer_i++] = {range.node_idx, kmer->record_idx, kmer->pos};
         }
     }
     std::vector<KmerRange>().swap(ranges);
-    std::sort(sg_kmers.begin(), sg_kmers.end(), [](const auto& a, const auto& b) {
-        if (a.record_idx != b.record_idx) {
-            return a.record_idx < b.record_idx;
-        } else {
-            return a.pos < b.pos;
-        }
+    lsd_radix_sort<11>(sg_kmers, [](const SubgraphKmer& kmer) noexcept {
+        return (std::uint64_t{kmer.record_idx} << 32) | kmer.pos;
     });
+    if (sg_kmers.back().record_idx >= record_offsets.back()) {
+        throw std::invalid_argument("k-mer record_idx is outside record_offsets");
+    }
 
     // Count the canonical order of the longest k-mer run in each target assembly
-    ankerl::unordered_dense::map<
-        std::vector<std::size_t>,
-        CanonicalCount,
-        VectorHash
-    > canonical_counts;
+    OrderMap order_counts;
     // Reusable storage for the canonical k-mer order of each assembly
-    std::vector<std::size_t> order;
+    OrderMap::key_type order;
     const double max_gap = consec_kmer_mul * windowsize;
     // Locate the assembly containing the first occurrence, skipping empty assemblies
     std::size_t assembly_idx = std::upper_bound(
@@ -245,7 +247,7 @@ std::optional<Signature> extract_worker(
             begin = end;
         }
 
-        // Add the canonical order of the longest run to canonical_counts
+        // Add the canonical order of the longest run to order_counts
         order.clear();
         order.reserve(best_end - best_begin);
         for (const auto* kmer = best_begin; kmer != best_end; ++kmer) {
@@ -258,7 +260,7 @@ std::optional<Signature> extract_worker(
             std::reverse(order.begin(), order.end());
         }
         // try_emplace moves the buffer only for a new key
-        auto& cnt = canonical_counts.try_emplace(std::move(order)).first->second;
+        auto& cnt = order_counts.try_emplace(std::move(order)).first->second;
         // Update canonical-order counts and retain the first run of each orientation
         auto& orientation_count = is_forward ? cnt.forward_count : cnt.reverse_count;
         if (orientation_count == 0) {
@@ -271,9 +273,9 @@ std::optional<Signature> extract_worker(
     // Choose the highest-scoring canonical order
     // unordered_dense iterates in insertion order when no entries are erased
     // Choose the first encountered order (smaller assembly index) when scores are the same
-    auto best_it = canonical_counts.begin();
+    auto best_it = order_counts.begin();
     auto best_score = best_it->first.size() * best_it->second.count();
-    for (auto it = best_it + 1; it != canonical_counts.end(); ++it) {
+    for (auto it = best_it + 1; it != order_counts.end(); ++it) {
         const auto score = it->first.size() * it->second.count();
         if (score > best_score) {
             best_it = it;
@@ -287,10 +289,10 @@ std::optional<Signature> extract_worker(
         return std::nullopt;
     }
     // Reject representatives with duplicate k-mers
-    ankerl::unordered_dense::set<std::size_t> unique_indices;
-    unique_indices.reserve(rep_order.size());
-    for (const auto node_idx : rep_order) {
-        if (!unique_indices.insert(node_idx).second) {
+    ankerl::unordered_dense::set<std::size_t> unique_kmers;
+    unique_kmers.reserve(rep_order.size());
+    for (const auto kmer : rep_order) {
+        if (!unique_kmers.insert(kmer).second) {
             return std::nullopt;
         }
     }
@@ -299,23 +301,21 @@ std::optional<Signature> extract_worker(
     const auto& run = rep_cnt.reverse_count > rep_cnt.forward_count
         ? rep_cnt.first_reverse
         : rep_cnt.first_forward; // Prefer forward on ties
-    const SubgraphLoc location{
-        run.assembly_idx,
-        run.begin->record_idx - record_offsets[run.assembly_idx],
-        run.begin->pos,
-        run.begin[rep_order.size() - 1].pos + kmerlen,
-        rep_order.size(),
-        run.n_repeats
-    };
-    const std::size_t length = location.stop - location.start;
-    if (length < min_len) {
+    const std::size_t start = run.begin->pos;
+    const std::size_t stop = run.begin[rep_order.size() - 1].pos + kmerlen;
+    if (stop - start < min_len) {
         return std::nullopt;
     }
 
     return Signature{
         subgraph_idx,
-        location,
-        rep_cnt.count()
+        rep_cnt.count(),
+        run.assembly_idx,
+        run.begin->record_idx - record_offsets[run.assembly_idx],
+        start,
+        stop,
+        rep_order.size(),
+        run.n_repeats
     };
 }
 
@@ -342,40 +342,39 @@ void fetch_signature_sequences(
     group_indices.reserve(std::min(assembly_paths.size(), signatures.size()));
 
     for (std::size_t i = 0; i < signatures.size(); ++i) {
-        const auto assembly_idx = signatures[i].location.assembly_idx;
+        const auto assembly_idx = signatures[i].assembly_idx;
         if (assembly_idx >= assembly_paths.size()) {
             throw std::runtime_error("signature assembly index is outside assembly paths");
         }
-        auto [group_it, inserted] = group_indices.try_emplace(assembly_idx, groups.size());
+        auto [it, inserted] = group_indices.try_emplace(assembly_idx, groups.size());
         if (inserted) {
             groups.push_back({assembly_idx, {}});
         }
-        groups[group_it->second].signature_indices.push_back(i);
+        groups[it->second].signature_indices.push_back(i);
     }
 
     // Read different assemblies in parallel and slice each requested sequence interval
     log_python(
         "- Fetching signature sequences (", groups.size(), " assemblies to be loaded)..."
     );
-    std::vector<FastaRecord> fasta_records(signatures.size());
+    Array<FastaRecord> fasta_records(signatures.size());
     pool.parallel_for(groups.size(), [&](std::size_t group_idx) {
         const auto& group = groups[group_idx];
         const auto records = read_fasta(assembly_paths[group.assembly_idx]);
 
         for (const auto signature_idx : group.signature_indices) {
-            const auto& signature = signatures[signature_idx];
-            const auto& loc = signature.location;
-            if (loc.record_idx >= records.size()) {
+            const auto& sig = signatures[signature_idx];
+            if (sig.record_idx >= records.size()) {
                 throw std::runtime_error("signature record index is outside assembly FASTA");
             }
-            const auto& record = records[loc.record_idx];
-            if (loc.start > loc.stop || loc.stop > record.sequence.size()) {
+            const auto& record = records[sig.record_idx];
+            if (sig.start > sig.stop || sig.stop > record.sequence.size()) {
                 throw std::runtime_error("signature sequence bounds are outside assembly FASTA");
             }
             auto& out = fasta_records[signature_idx];
-            out.id = std::to_string(loc.assembly_idx) + "-" + record.id + "-" +
-                     std::to_string(loc.start) + ":" + std::to_string(loc.stop);
-            out.sequence = record.sequence.substr(loc.start, loc.stop - loc.start);
+            out.id = std::to_string(sig.assembly_idx) + "-" + record.id + "-" +
+                     std::to_string(sig.start) + ":" + std::to_string(sig.stop);
+            out.sequence = record.sequence.substr(sig.start, sig.stop - sig.start);
             std::transform(
                 out.sequence.begin(),
                 out.sequence.end(),
@@ -413,10 +412,10 @@ void fetch_signature_sequences(
         }
         write_csv_field(csv, rec.id);
         csv << ','
-            << sig.location.stop - sig.location.start << ','
+            << sig.stop - sig.start << ','
             << sig.n_tar * total_tar_inv << ','
-            << sig.location.n_kmers << ','
-            << sig.location.n_repeats << '\n';
+            << sig.n_kmers << ','
+            << sig.n_repeats << '\n';
     }
     fasta.close();
     csv.close();
@@ -459,7 +458,7 @@ std::vector<Signature> extract_signatures(
         }
     }
 
-    std::vector<std::optional<Signature>> extracted(subgraphs.size());
+    Array<std::optional<Signature>> extracted(subgraphs.size());
     pool.parallel_for(subgraphs.size(), [&](std::size_t subgraph_idx) {
         extracted[subgraph_idx] = extract_worker(
             subgraph_idx,

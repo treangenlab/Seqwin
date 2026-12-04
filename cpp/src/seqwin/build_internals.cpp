@@ -6,8 +6,8 @@
 #include <limits>
 #include <stdexcept>
 #include <utility>
-#include <vector>
 
+#include "seqwin/array.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/logging.hpp"
 #include "utils/thread_pool.hpp"
@@ -35,7 +35,7 @@ struct NodeChunk {
     /** Number of k-mers represented by the nodes in this chunk. */
     std::size_t kmer_count = 0;
     /** Number of worker nodes from each worker in this chunk. */
-    std::vector<std::size_t> worker_counts;
+    Array<std::size_t> worker_counts;
 };
 
 /**
@@ -56,8 +56,8 @@ struct EdgeChunk {
 };
 
 template <typename T, typename MemberPtr>
-NoInitArray<T> concat(
-    std::vector<WorkerGraph>& graphs,
+Array<T> concat(
+    Array<WorkerGraph>& graphs,
     MemberPtr member,
     ThreadPool& pool
 ) {
@@ -65,13 +65,12 @@ NoInitArray<T> concat(
         return {};
     }
 
-    std::vector<std::size_t> offsets(graphs.size());
-    std::size_t cursor = 0;
+    Array<std::size_t> offsets(graphs.size() + 1);
+    offsets.front() = 0;
     for (std::size_t i = 0; i < graphs.size(); ++i) {
-        offsets[i] = cursor;
-        cursor += (graphs[i].*member).size();
+        offsets[i + 1] = offsets[i] + (graphs[i].*member).size();
     }
-    NoInitArray<T> out(cursor);
+    Array<T> out(offsets.back());
 
     pool.parallel_for(graphs.size(), [&](std::size_t i) {
         auto& local = graphs[i].*member;
@@ -89,22 +88,22 @@ NoInitArray<T> concat(
     return out;
 }
 
-NoInitArray<WorkerNode> concat_nodes(
-    std::vector<WorkerGraph>& graphs,
+Array<WorkerNode> concat_nodes(
+    Array<WorkerGraph>& graphs,
     ThreadPool& pool
 ) {
     return concat<WorkerNode>(graphs, &WorkerGraph::nodes, pool);
 }
 
-NoInitArray<WorkerNodeLM> concat_nodes_lm(
-    std::vector<WorkerGraph>& graphs,
+Array<WorkerNodeLM> concat_nodes_lm(
+    Array<WorkerGraph>& graphs,
     ThreadPool& pool
 ) {
     return concat<WorkerNodeLM>(graphs, &WorkerGraph::nodes_lm, pool);
 }
 
-NoInitArray<WorkerEdge> concat_edges(
-    std::vector<WorkerGraph>& graphs,
+Array<WorkerEdge> concat_edges(
+    Array<WorkerGraph>& graphs,
     ThreadPool& pool
 ) {
     return concat<WorkerEdge>(graphs, &WorkerGraph::edges, pool);
@@ -116,8 +115,8 @@ NoInitArray<WorkerEdge> concat_edges(
  * `n_workers` is used for preparing low-memory metadata. Pass 0 for standard mode.
  */
 template <typename WorkerNodeT>
-static std::vector<NodeChunk> prepare_node_chunks(
-    NoInitArray<WorkerNodeT>& worker_nodes,
+static Array<NodeChunk> prepare_node_chunks(
+    Array<WorkerNodeT>& worker_nodes,
     std::size_t n_workers,
     Nodes& nodes,
     ThreadPool& pool
@@ -130,7 +129,7 @@ static std::vector<NodeChunk> prepare_node_chunks(
 
     lsd_radix_sort(worker_nodes, &WorkerNodeT::hash, pool);
     const auto n_chunks = std::min(pool.size(), n_worker_nodes);
-    std::vector<NodeChunk> chunks(n_chunks);
+    Array<NodeChunk> chunks(n_chunks);
 
     pool.parallel_for_chunks(n_worker_nodes, [&](
         std::size_t start, std::size_t stop, std::size_t chunk_id
@@ -139,7 +138,7 @@ static std::vector<NodeChunk> prepare_node_chunks(
         chunk.start = start;
         chunk.stop = stop;
         if (n_workers != 0) {
-            chunk.worker_counts.resize(n_workers, 0);
+            chunk.worker_counts = Array<std::size_t>(n_workers, 0);
         }
         for (std::size_t i = start; i < stop; ++i) {
             const auto& worker_node = worker_nodes[i];
@@ -164,7 +163,7 @@ static std::vector<NodeChunk> prepare_node_chunks(
         kmer_cursor += chunk.kmer_count;
     }
 
-    nodes.hashes = NoInitArray<std::uint64_t>(node_cursor);
+    nodes.hashes = Array<std::uint64_t>(node_cursor);
     pool.parallel_for(n_chunks, [&](std::size_t chunk_id) {
         const auto& chunk = chunks[chunk_id];
         std::size_t node_cursor = chunk.node_offset;
@@ -188,14 +187,14 @@ static std::vector<NodeChunk> prepare_node_chunks(
  */
 template <typename WorkerNodeT, typename VisitWorkerNode>
 static void merge_node_chunks(
-    const NoInitArray<WorkerNodeT>& worker_nodes,
-    const std::vector<NodeChunk>& chunks,
+    const Array<WorkerNodeT>& worker_nodes,
+    const Array<NodeChunk>& chunks,
     Nodes& nodes,
     ThreadPool& pool,
     VisitWorkerNode&& visit_worker_node
 ) {
     const std::size_t n_nodes = chunks.back().node_offset + chunks.back().node_count;
-    nodes.offsets = NoInitArray<std::size_t>(n_nodes + 1);
+    nodes.offsets = Array<std::size_t>(n_nodes + 1);
 
     pool.parallel_for(chunks.size(), [&](std::size_t chunk_id) {
         const auto& chunk = chunks[chunk_id];
@@ -228,21 +227,20 @@ static void merge_node_chunks(
  * The memory of `worker_nodes` and `WorkerGraph::kmers` is released before returning.
  */
 static void merge_nodes(
-    NoInitArray<WorkerNode>& worker_nodes,
-    const std::vector<NodeChunk>& chunks,
-    std::vector<WorkerGraph>& graphs,
-    const std::vector<std::uint32_t>& worker_record_offsets,
+    Array<WorkerNode>& worker_nodes,
+    const Array<NodeChunk>& chunks,
+    Array<WorkerGraph>& graphs,
+    const Array<std::uint32_t>& worker_record_offsets,
     Nodes& nodes,
     ThreadPool& pool
 ) {
     if (worker_nodes.empty()) {
         nodes.kmers.reset();
-        nodes.offsets = NoInitArray<std::size_t>(1);
-        nodes.offsets[0] = 0;
+        nodes.offsets = Array<std::size_t>(1, 0);
         return;
     }
 
-    nodes.kmers = NoInitArray<Kmer>(chunks.back().kmer_offset + chunks.back().kmer_count);
+    nodes.kmers = Array<Kmer>(chunks.back().kmer_offset + chunks.back().kmer_count);
     merge_node_chunks(worker_nodes, chunks, nodes, pool, [&](
         const WorkerNode& worker_node,
         std::uint64_t,
@@ -276,9 +274,9 @@ static void merge_nodes(
  * The memory of `worker_nodes` is released before returning.
  */
 static KmerMaps merge_nodes_lm(
-    NoInitArray<WorkerNodeLM>& worker_nodes,
-    const std::vector<NodeChunk>& chunks,
-    const std::vector<WorkerGraph>& graphs,
+    Array<WorkerNodeLM>& worker_nodes,
+    const Array<NodeChunk>& chunks,
+    const Array<WorkerGraph>& graphs,
     Nodes& nodes,
     ThreadPool& pool
 ) {
@@ -288,21 +286,18 @@ static KmerMaps merge_nodes_lm(
     const std::size_t n_workers = graphs.size();
     KmerMaps kmer_maps(n_workers);
     if (worker_nodes.empty()) {
-        nodes.offsets = NoInitArray<std::size_t>(1);
-        nodes.offsets[0] = 0;
+        nodes.offsets = Array<std::size_t>(1, 0);
         return kmer_maps;
     }
 
     // Dense key/value arrays for each KmerMap
-    std::vector<MapEntries> map_entries(n_workers);
+    Array<MapEntries> map_entries(n_workers);
     pool.parallel_for(n_workers, [&](std::size_t worker_id) {
-        MapEntries entries;
-        entries.resize(graphs[worker_id].n_nodes);
-        map_entries[worker_id] = std::move(entries);
+        map_entries[worker_id].resize(graphs[worker_id].n_nodes);
     });
 
     // Convert per-chunk worker counts to write cursors into map_entries
-    NoInitArray<std::size_t> entry_cursors(n_chunks * n_workers);
+    Array<std::size_t> entry_cursors(n_chunks * n_workers);
     for (std::size_t worker_id = 0; worker_id < n_workers; ++worker_id) {
         std::size_t cursor = 0;
         for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
@@ -328,9 +323,7 @@ static KmerMaps merge_nodes_lm(
 
     // Adopt the populated dense arrays and build bucket metadata
     pool.parallel_for(n_workers, [&](std::size_t worker_id) {
-        KmerMap map;
-        map.replace(std::move(map_entries[worker_id]));
-        kmer_maps[worker_id] = std::move(map);
+        kmer_maps[worker_id].replace(std::move(map_entries[worker_id]));
     });
     return kmer_maps;
 }
@@ -343,9 +336,9 @@ static KmerMaps merge_nodes_lm(
  *
  * Edges are merged before nodes to reduce peak memory.
  */
-static NoInitArray<Edge> merge_edges(
-    NoInitArray<WorkerEdge>& worker_edges,
-    const NoInitArray<std::uint64_t>& hashes,
+static Array<Edge> merge_edges(
+    Array<WorkerEdge>& worker_edges,
+    const Array<std::uint64_t>& hashes,
     ThreadPool& pool
 ) {
     const std::size_t n_worker_edges = worker_edges.size();
@@ -378,7 +371,7 @@ static NoInitArray<Edge> merge_edges(
     lsd_radix_sort(worker_edges, &WorkerEdge::first, pool);
     // Convert first endpoints and compact duplicate runs in each chunk, in parallel
     // Runs crossing chunk boundaries are handled later
-    std::vector<EdgeChunk> chunks(std::min(pool.size(), n_worker_edges));
+    Array<EdgeChunk> chunks(std::min(pool.size(), n_worker_edges));
     pool.parallel_for_chunks(n_worker_edges, [&](
         std::size_t start, std::size_t stop, std::size_t chunk_id
     ) {
@@ -442,7 +435,7 @@ static NoInitArray<Edge> merge_edges(
         }
     }
 
-    NoInitArray<Edge> edges(n_edges);
+    Array<Edge> edges(n_edges);
     pool.parallel_for(chunks.size(), [&](std::size_t chunk_id) {
         const auto& chunk = chunks[chunk_id];
         const std::size_t skip = chunk.skip_first;
@@ -463,24 +456,30 @@ static NoInitArray<Edge> merge_edges(
     });
     worker_edges.reset();
 
-    // Sort by descending weight
-    lsd_radix_sort(edges, &Edge::weight, false, pool);
+    // Sort by descending weight, bounded by the uint32 assembly count
+    lsd_radix_sort(edges, [](const Edge& edge) noexcept {
+        return static_cast<std::uint32_t>(edge.weight);
+    }, false, pool);
     return edges;
 }
 
 } // namespace
 
 std::pair<Graph, KmerMaps> merge_worker_graphs(
-    std::vector<WorkerGraph>& graphs,
+    Array<WorkerGraph>& graphs,
     std::size_t n_assemblies,
     ThreadPool& pool,
     bool low_memory
 ) {
     if (graphs.size() == 1) {
         auto& worker_graph = graphs[0];
+        // No worker ran for empty input, but the final graph requires a zero sentinel
+        if (n_assemblies == 0) {
+            worker_graph.record_offsets = Array<std::uint32_t>(1, 0);
+        }
 
         Nodes nodes;
-        std::vector<NodeChunk> chunks;
+        Array<NodeChunk> chunks;
         if (low_memory) {
             chunks = prepare_node_chunks(worker_graph.nodes_lm, graphs.size(), nodes, pool);
         } else {
@@ -493,7 +492,7 @@ std::pair<Graph, KmerMaps> merge_worker_graphs(
             kmer_maps = merge_nodes_lm(worker_graph.nodes_lm, chunks, graphs, nodes, pool);
         } else {
             merge_nodes(
-                worker_graph.nodes, chunks, graphs, std::vector<std::uint32_t>{0}, nodes, pool
+                worker_graph.nodes, chunks, graphs, Array<std::uint32_t>(1, 0), nodes, pool
             );
         }
 
@@ -509,15 +508,16 @@ std::pair<Graph, KmerMaps> merge_worker_graphs(
 
     log_python("- Merging from ", graphs.size(), " workers...");
 
-    // Record index offsets in by worker
-    std::vector<std::uint32_t> worker_record_offsets(graphs.size());
+    // Record index offsets by worker
+    Array<std::uint32_t> worker_record_offsets(graphs.size());
     // Record index offsets in by assembly
-    std::vector<std::uint32_t> record_offsets{0};
-    record_offsets.reserve(n_assemblies + 1);
+    Array<std::uint32_t> record_offsets(n_assemblies + 1);
+    record_offsets.front() = 0;
 
     std::uint32_t total_records = 0;
     for (std::size_t worker_id = 0; worker_id < graphs.size(); ++worker_id) {
-        auto& local_offsets = graphs[worker_id].record_offsets;
+        auto& worker_graph = graphs[worker_id];
+        auto& local_offsets = worker_graph.record_offsets;
 
         const auto base = total_records;
         worker_record_offsets[worker_id] = base;
@@ -527,15 +527,15 @@ std::pair<Graph, KmerMaps> merge_worker_graphs(
         total_records += local_offsets.back();
 
         for (std::size_t i = 1; i < local_offsets.size(); ++i) {
-            record_offsets.push_back(base + local_offsets[i]);
+            record_offsets[worker_graph.assembly_start + i] = base + local_offsets[i];
         }
-        std::vector<std::uint32_t>().swap(local_offsets);
+        local_offsets.reset();
     }
 
-    NoInitArray<WorkerNode> worker_nodes;
-    NoInitArray<WorkerNodeLM> worker_nodes_lm;
+    Array<WorkerNode> worker_nodes;
+    Array<WorkerNodeLM> worker_nodes_lm;
     Nodes nodes;
-    std::vector<NodeChunk> chunks;
+    Array<NodeChunk> chunks;
     if (low_memory) {
         worker_nodes_lm = concat_nodes_lm(graphs, pool);
         chunks = prepare_node_chunks(worker_nodes_lm, graphs.size(), nodes, pool);
@@ -550,7 +550,9 @@ std::pair<Graph, KmerMaps> merge_worker_graphs(
     if (low_memory) {
         kmer_maps = merge_nodes_lm(worker_nodes_lm, chunks, graphs, nodes, pool);
     } else {
-        merge_nodes(worker_nodes, chunks, graphs, worker_record_offsets, nodes, pool);
+        merge_nodes(
+            worker_nodes, chunks, graphs, worker_record_offsets, nodes, pool
+        );
     }
 
     return {

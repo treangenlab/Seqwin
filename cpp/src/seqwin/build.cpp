@@ -16,6 +16,7 @@
 #include <ankerl/unordered_dense.h>
 #include <btllib/minimizer.hpp>
 
+#include "seqwin/array.hpp"
 #include "seqwin/build_internals.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/fasta_reader.hpp"
@@ -128,9 +129,11 @@ WorkerGraph build_worker(
     }
 
     WorkerGraph graph;
-    graph.record_offsets.reserve(assembly_stop - assembly_start + 1);
+    graph.record_offsets = Array<std::uint32_t>(assembly_stop - assembly_start + 1);
+    graph.record_offsets.front() = 0;
     graph.assembly_start = assembly_start;
     graph.assembly_stop = assembly_stop;
+    std::uint32_t record_idx = 0;
     NodeMap node_map;
     EdgeMap edge_map;
 
@@ -138,7 +141,6 @@ WorkerGraph build_worker(
         const auto assembly_idx_u32 = static_cast<std::uint32_t>(assembly_idx);
         auto records = read_fasta(assembly_paths[assembly_idx]);
 
-        std::uint32_t record_idx = graph.record_offsets.back();
         if (records.size() > std::numeric_limits<std::uint32_t>::max() - record_idx) {
             throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
         }
@@ -184,11 +186,11 @@ WorkerGraph build_worker(
                 }
             }
         }
-        graph.record_offsets.push_back(record_idx);
+        graph.record_offsets[assembly_idx - assembly_start + 1] = record_idx;
     }
 
     // Materialize edges first to reduce peak memory
-    graph.edges = NoInitArray<WorkerEdge>(edge_map.size());
+    graph.edges = Array<WorkerEdge>(edge_map.size());
     std::size_t edge_i = 0;
     for (const auto& [key, state] : edge_map) {
         graph.edges[edge_i++] = WorkerEdge{key.first, key.second, state.weight};
@@ -198,13 +200,13 @@ WorkerGraph build_worker(
     graph.n_nodes = node_map.size();
     std::size_t node_i = 0;
     if (low_memory) {
-        graph.nodes_lm = NoInitArray<WorkerNodeLM>(graph.n_nodes);
+        graph.nodes_lm = Array<WorkerNodeLM>(graph.n_nodes);
         for (const auto& [hash, count] : node_map) {
             graph.nodes_lm[node_i++] = WorkerNodeLM{hash, count, worker_id};
         }
     } else {
-        graph.nodes = NoInitArray<WorkerNode>(graph.n_nodes);
-        graph.kmers = NoInitArray<Kmer>(graph.n_kmers);
+        graph.nodes = Array<WorkerNode>(graph.n_nodes);
+        graph.kmers = Array<Kmer>(graph.n_kmers);
 
         // Repurpose node_map counts as k-mer offsets,
         // then use them as write cursors during scattering
@@ -241,12 +243,12 @@ WorkerGraph build_worker(
  * Replays each worker's assemblies, recomputes minimizers, and writes them directly
  * into their final `Nodes::kmers` positions using the per-worker k-mer maps.
  */
-NoInitArray<Kmer> recompute_kmers(
+Array<Kmer> recompute_kmers(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
-    const std::vector<WorkerGraph>& graphs,
-    const std::vector<std::uint32_t>& record_offsets,
+    const Array<WorkerGraph>& graphs,
+    const Array<std::uint32_t>& record_offsets,
     KmerMaps& kmer_maps,
     ThreadPool& pool
 ) {
@@ -258,7 +260,7 @@ NoInitArray<Kmer> recompute_kmers(
     for (const auto& graph : graphs) {
         total_kmers += graph.n_kmers;
     }
-    NoInitArray<Kmer> kmers(total_kmers);
+    Array<Kmer> kmers(total_kmers);
 
     pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
         const auto& graph = graphs[worker_id];
@@ -314,10 +316,10 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
     }
     const std::size_t n_assemblies = graph.record_offsets.size() - 1;
     const std::size_t n_nodes = graph.nodes.size();
-    graph.nodes.prevalences = NoInitArray<std::uint32_t>(n_nodes);
+    graph.nodes.prevalences = Array<std::uint32_t>(n_nodes);
 
     // Map global record_idx to assembly_idx
-    NoInitArray<std::uint32_t> record_to_assembly(graph.record_offsets.back());
+    Array<std::uint32_t> record_to_assembly(graph.record_offsets.back());
     pool.parallel_for(n_assemblies, [&](std::size_t assembly_idx) {
         std::fill(
             record_to_assembly.begin() + graph.record_offsets[assembly_idx],
@@ -331,13 +333,12 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
 
     // First pass: each chunk counts its assigned nodes in each assembly
     // This matrix is reused as disjoint output cursors in the second pass
-    std::vector<std::vector<std::size_t>> assembly_counts;
-    assembly_counts.resize(n_chunks);
+    Array<std::size_t> assembly_counts(n_chunks * n_assemblies);
     pool.parallel_for_chunks(n_nodes, [&](
         std::size_t start, std::size_t stop, std::size_t chunk_id
     ) {
-        std::vector<std::size_t> chunk_counts;
-        chunk_counts.resize(n_assemblies, 0);
+        auto* chunk_counts = assembly_counts.data() + chunk_id * n_assemblies;
+        std::fill_n(chunk_counts, n_assemblies, 0);
         for (std::size_t node_idx = start; node_idx < stop; ++node_idx) {
             const auto* begin = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx];
             const auto* end = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx + 1];
@@ -354,29 +355,28 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
             }
             graph.nodes.prevalences[node_idx] = prevalence;
         }
-        assembly_counts[chunk_id] = std::move(chunk_counts);
     });
 
     // Build node_offsets and convert assembly_counts to output cursors
-    std::vector<std::size_t> node_offsets{0};
-    node_offsets.reserve(n_assemblies + 1);
+    Array<std::size_t> node_offsets(n_assemblies + 1);
+    node_offsets.front() = 0;
 
     std::size_t global_offset = 0;
     for (std::size_t assembly_idx = 0; assembly_idx < n_assemblies; ++assembly_idx) {
         for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
-            auto& value = assembly_counts[chunk_id][assembly_idx];
+            auto& value = assembly_counts[chunk_id * n_assemblies + assembly_idx];
             const auto count = value;
             value = global_offset;
             global_offset += count;
         }
-        node_offsets.push_back(global_offset);
+        node_offsets[assembly_idx + 1] = global_offset;
     }
 
     // Second pass: each chunk writes node indices into its reserved range in each assembly
     // Chunk ranges follow node-index order, so each assembly slice is strictly ascending
-    NoInitArray<std::size_t> assembly_nodes(global_offset);
+    Array<std::size_t> assembly_nodes(global_offset);
     pool.parallel_for(n_nodes, [&](std::size_t node_idx, std::size_t chunk_id) {
-        auto& chunk_cursors = assembly_counts[chunk_id];
+        auto* chunk_cursors = assembly_counts.data() + chunk_id * n_assemblies;
         const auto* begin = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx];
         const auto* end = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx + 1];
         std::uint32_t previous_assembly = std::numeric_limits<std::uint32_t>::max();
@@ -424,7 +424,7 @@ Graph build(
     }
 
     internal::ThreadPool pool(n_workers);
-    std::vector<internal::WorkerGraph> graphs(n_workers);
+    Array<internal::WorkerGraph> graphs(n_workers);
 
     pool.parallel_for_chunks(n_assemblies, [&](
         std::size_t start, std::size_t stop, std::size_t worker_id

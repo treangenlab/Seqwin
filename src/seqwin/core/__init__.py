@@ -11,7 +11,6 @@ Classes:
 - Nodes
 - Graph
 - QueryResults
-- SubgraphLoc
 - Signature
 
 Functions:
@@ -20,6 +19,6 @@ Functions:
 """
 
 from ._native import (
-    AssemblyPaths, FastaRecord, Nodes, Graph, QueryResults, SubgraphLoc, Signature,
+    AssemblyPaths, FastaRecord, Nodes, Graph, QueryResults, Signature,
     read_fasta,
 )

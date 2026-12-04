@@ -56,10 +56,10 @@ def test_signature_selects_longest_consecutive_run(tmp_path):
         tmp_path, target_records=[record, record],
         edge_data=[(0, 1, 4), (1, 2, 2)],
     )
-    assert signature.location.start == 30
-    assert signature.location.stop == 40 + 5
-    assert signature.location.n_kmers == 3
-    assert signature.location.n_repeats == 2
+    assert signature.start == 30
+    assert signature.stop == 40 + 5
+    assert signature.n_kmers == 3
+    assert signature.n_repeats == 2
 
 
 def test_signature_reverse_order_canonicalization(tmp_path):
@@ -74,10 +74,10 @@ def test_signature_reverse_order_canonicalization(tmp_path):
         edge_data=[(0, 1, 3), (1, 2, 3)],
     )
     assert signature.n_tar == 3
-    assert signature.location.assembly_idx == 1
-    assert signature.location.record_idx == 0
-    assert signature.location.start == 10
-    assert signature.location.stop == 20 + 5
+    assert signature.assembly_idx == 1
+    assert signature.record_idx == 0
+    assert signature.start == 10
+    assert signature.stop == 20 + 5
 
 
 def test_signature_representative_score_tie(tmp_path):
@@ -89,10 +89,10 @@ def test_signature_representative_score_tie(tmp_path):
         tmp_path, target_records=[first, second, first, second],
         edge_data=[(0, 1, 4), (0, 2, 2), (1, 2, 2)],
     )
-    assert signature.location.assembly_idx == 0
-    assert signature.location.record_idx == 0
-    assert signature.location.start == 10
-    assert signature.location.stop == 20 + 5
+    assert signature.assembly_idx == 0
+    assert signature.record_idx == 0
+    assert signature.start == 10
+    assert signature.stop == 20 + 5
     assert signature.n_tar == 2
 
 

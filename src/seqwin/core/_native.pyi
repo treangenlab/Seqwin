@@ -258,17 +258,26 @@ class QueryResults:
         """Maximum number of nodes for a subgraph."""
         ...
 
-class SubgraphLoc:
-    """Location and k-mer metadata for a subgraph found in an assembly.
+class Signature:
+    """A signature is extracted from a subgraph, represented by a
+    consecutive k-mer run (a.k.a. the representative) found in target assemblies.
 
-    This is determined by the longest consecutive k-mer run in the assembly,
-    when considering only the k-mers included in the subgraph.
-
-    Note that a subgraph may appear more than once in an assembly.
+    Each target assembly contributes its longest run of subgraph k-mers.
+    Forward and reversed orders count toward the same canonical order.
+    The representative maximizes the number of k-mers times the number of supporting target assemblies.
+    Its sequence comes from the first k-mer run in the more frequent orientation.
     """
     @property
+    def subgraph_idx(self) -> int:
+        """Index of the subgraph that produced the signature."""
+        ...
+    @property
+    def n_tar(self) -> int:
+        """Number of target assemblies whose longest run matches the representative."""
+        ...
+    @property
     def assembly_idx(self) -> int:
-        """Index of the assembly containing the subgraph."""
+        """Index of the assembly containing the representative."""
         ...
     @property
     def record_idx(self) -> int:
@@ -289,28 +298,6 @@ class SubgraphLoc:
     @property
     def n_repeats(self) -> int:
         """Number of consecutive k-mer runs found in the assembly."""
-        ...
-
-class Signature:
-    """A signature is extracted from a subgraph, represented by a
-    consecutive k-mer run (a.k.a. the representative) found in target assemblies.
-
-    Each target assembly contributes its longest run of subgraph k-mers.
-    Forward and reversed orders count toward the same canonical order.
-    The representative maximizes the number of k-mers times the number of supporting target assemblies.
-    Its sequence comes from the first k-mer run in the more frequent orientation.
-    """
-    @property
-    def subgraph_idx(self) -> int:
-        """Index of the subgraph that produced the signature."""
-        ...
-    @property
-    def location(self) -> SubgraphLoc:
-        """Location and metadata of the representative."""
-        ...
-    @property
-    def n_tar(self) -> int:
-        """Number of target assemblies whose longest run matches the representative."""
         ...
 
 def read_fasta(path: str | Path) -> list[FastaRecord]:
