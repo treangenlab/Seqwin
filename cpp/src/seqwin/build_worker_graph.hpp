@@ -2,17 +2,13 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <memory>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
-#include <utility>
-
-#include <ankerl/unordered_dense.h>
+#include <vector>
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
-#include "utils/thread_pool.hpp"
 
 namespace seqwin::internal {
 
@@ -142,37 +138,20 @@ struct WorkerGraph {
     std::size_t assembly_stop = 0;
 };
 
-using KmerMap = ankerl::unordered_dense::map<
-    std::uint64_t,
-    std::size_t,
-    ankerl::unordered_dense::hash<std::uint64_t>,
-    std::equal_to<std::uint64_t>,
-    std::allocator<std::pair<std::uint64_t, std::size_t>>,
-    ankerl::unordered_dense::bucket_type::big
->;
-
 /**
- * @brief Per-worker maps from a k-mer hash to its offset in `Nodes::kmers`.
+ * @brief Build the worker-local portion of a minimizer graph.
  *
- * Each worker/hash pair owns a disjoint segment inside `Nodes::kmers`.
- * During low-memory k-mer recomputing, these offsets are advanced as write cursors.
+ * In standard mode, materializes worker-local `kmers` (grouped by hash).
+ * In low-memory mode, skips k-mer materialization and records only the node metadata
+ * needed for second-pass k-mer recomputation.
  */
-using KmerMaps = Array<KmerMap>;
-
-/**
- * @brief Merge worker-local k-mer graphs into a single graph.
- *
- * In standard mode, materializes `graph.nodes.kmers`.
- * In low-memory mode, returns per-worker k-mer maps for second-pass recomputation.
- *
- * Edges are merged before k-mer materialization or map construction to reduce peak memory.
- * Worker-local arrays are released as they are consumed.
- */
-KmerMaps merge_worker_graphs(
-    Array<WorkerGraph>& graphs,
-    std::size_t n_assemblies,
-    Graph& graph,
-    ThreadPool& pool,
+WorkerGraph build_worker_graph(
+    const std::vector<std::string>& assembly_paths,
+    std::size_t kmerlen,
+    std::size_t windowsize,
+    std::size_t assembly_start,
+    std::size_t assembly_stop,
+    std::size_t worker_id,
     bool low_memory
 );
 

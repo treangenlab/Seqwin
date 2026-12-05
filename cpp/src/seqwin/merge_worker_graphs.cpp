@@ -1,4 +1,4 @@
-#include "seqwin/build_internals.hpp"
+#include "seqwin/merge_worker_graphs.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -9,6 +9,8 @@
 #include <utility>
 
 #include "seqwin/array.hpp"
+#include "seqwin/build_worker_graph.hpp"
+#include "seqwin/graph.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/logging.hpp"
 #include "utils/thread_pool.hpp"
@@ -54,6 +56,42 @@ struct EdgeChunk {
 };
 
 /**
+ * @brief Merge worker-local FASTA record offsets.
+ */
+Array<std::uint32_t> merge_record_offsets(
+    Array<WorkerGraph>& graphs,
+    std::size_t n_assemblies
+) {
+    if (graphs.size() == 1) {
+        // No worker ran for empty input, but the final graph requires a zero sentinel
+        if (n_assemblies == 0) {
+            return Array<std::uint32_t>(1, 0);
+        }
+        return std::move(graphs[0].record_offsets);
+    }
+
+    // Record index offsets by assembly
+    Array<std::uint32_t> record_offsets(n_assemblies + 1);
+    record_offsets.front() = 0;
+    std::uint32_t total_records = 0;
+    for (auto& worker_graph : graphs) {
+        auto& local_offsets = worker_graph.record_offsets;
+
+        const auto base = total_records;
+        if (local_offsets.back() > std::numeric_limits<std::uint32_t>::max() - total_records) {
+            throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
+        }
+        total_records += local_offsets.back();
+
+        for (std::size_t i = 1; i < local_offsets.size(); ++i) {
+            record_offsets[worker_graph.assembly_start + i] = base + local_offsets[i];
+        }
+        local_offsets.reset();
+    }
+    return record_offsets;
+}
+
+/**
  * @brief Concatenate worker-local graph arrays in worker order.
  */
 template <typename T>
@@ -96,7 +134,7 @@ Array<T> concat(
  * @brief Sort worker-local nodes, build `Nodes::hashes`, and compute node chunk metadata.
  */
 template <typename WorkerNodeT>
-static Array<NodeChunk> prepare_node_chunks(
+Array<NodeChunk> prepare_node_chunks(
     Array<WorkerNodeT>& worker_nodes,
     Nodes& nodes,
     std::size_t n_workers,
@@ -167,7 +205,7 @@ static Array<NodeChunk> prepare_node_chunks(
  * Requires non-empty chunks. Callers handle empty graphs.
  */
 template <typename WorkerNodeT, typename VisitWorkerNode>
-static void merge_node_chunks(
+void merge_node_chunks(
     const Array<WorkerNodeT>& worker_nodes,
     const Array<NodeChunk>& chunks,
     Nodes& nodes,
@@ -204,7 +242,7 @@ static void merge_node_chunks(
  *
  * The memory of `worker_nodes` and `WorkerGraph::kmers` is released before returning.
  */
-static void merge_nodes(
+void merge_nodes(
     Array<WorkerNode>& worker_nodes,
     const Array<NodeChunk>& chunks,
     Nodes& nodes,
@@ -250,7 +288,7 @@ static void merge_nodes(
  *
  * The memory of `worker_nodes` is released before returning.
  */
-static KmerMaps merge_nodes_lm(
+KmerMaps merge_nodes_lm(
     Array<WorkerNodeLM>& worker_nodes,
     Array<NodeChunk>& chunks,
     Nodes& nodes,
@@ -311,7 +349,7 @@ static KmerMaps merge_nodes_lm(
  *
  * Edges are merged before nodes to reduce peak memory.
  */
-static Array<Edge> merge_edges(
+Array<Edge> merge_edges(
     Array<WorkerEdge>& worker_edges,
     const Array<std::uint64_t>& hashes,
     ThreadPool& pool
@@ -432,42 +470,6 @@ static Array<Edge> merge_edges(
         return static_cast<std::uint32_t>(edge.weight);
     }, false, pool);
     return edges;
-}
-
-/**
- * @brief Merge worker-local FASTA record offsets.
- */
-Array<std::uint32_t> merge_record_offsets(
-    Array<WorkerGraph>& graphs,
-    std::size_t n_assemblies
-) {
-    if (graphs.size() == 1) {
-        // No worker ran for empty input, but the final graph requires a zero sentinel
-        if (n_assemblies == 0) {
-            return Array<std::uint32_t>(1, 0);
-        }
-        return std::move(graphs[0].record_offsets);
-    }
-
-    // Record index offsets by assembly
-    Array<std::uint32_t> record_offsets(n_assemblies + 1);
-    record_offsets.front() = 0;
-    std::uint32_t total_records = 0;
-    for (auto& worker_graph : graphs) {
-        auto& local_offsets = worker_graph.record_offsets;
-
-        const auto base = total_records;
-        if (local_offsets.back() > std::numeric_limits<std::uint32_t>::max() - total_records) {
-            throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
-        }
-        total_records += local_offsets.back();
-
-        for (std::size_t i = 1; i < local_offsets.size(); ++i) {
-            record_offsets[worker_graph.assembly_start + i] = base + local_offsets[i];
-        }
-        local_offsets.reset();
-    }
-    return record_offsets;
 }
 
 } // namespace
