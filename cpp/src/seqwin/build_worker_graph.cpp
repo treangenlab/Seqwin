@@ -1,7 +1,5 @@
 #include "seqwin/build_worker_graph.hpp"
 
-#include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -10,7 +8,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -27,44 +24,6 @@ namespace {
 
 constexpr std::size_t plain_fasta_seq_len_per_byte = 1;
 constexpr std::size_t gz_fasta_seq_len_per_byte = 4;
-
-bool ends_with(
-    std::string_view text,
-    std::string_view suffix
-) {
-    return text.size() >= suffix.size() && std::equal(
-        suffix.rbegin(), suffix.rend(), text.rbegin(),
-        [](unsigned char left, unsigned char right) {
-            return std::tolower(left) == std::tolower(right);
-        }
-    );
-}
-
-std::size_t estimate_minimizer_count(
-    const std::vector<std::string>& assembly_paths,
-    std::size_t assembly_start,
-    std::size_t assembly_stop,
-    std::size_t windowsize
-) {
-    // Reserve-only heuristic, not correctness-critical
-    if (windowsize == std::numeric_limits<std::size_t>::max()) {
-        return 0;
-    }
-    std::size_t est_total_seq_len = 0;
-    for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
-        const auto& assembly_path = assembly_paths[assembly_idx];
-        const std::size_t seq_len_per_byte = ends_with(assembly_path, ".gz")
-            ? gz_fasta_seq_len_per_byte
-            : plain_fasta_seq_len_per_byte;
-        std::error_code ec;
-        const auto file_bytes = std::filesystem::file_size(assembly_path, ec);
-        if (ec) {
-            continue;
-        }
-        est_total_seq_len += static_cast<std::size_t>(file_bytes * seq_len_per_byte);
-    }
-    return (2 * est_total_seq_len) / (windowsize + 1);
-}
 
 struct RawKmer {
     std::uint64_t hash;
@@ -97,6 +56,35 @@ using EdgeMap = ankerl::unordered_dense::segmented_map<
     ankerl::unordered_dense::bucket_type::big
 >;
 
+/**
+ * @brief Estimate total minimizer count in all assemblies.
+ * Reserve-only heuristics, not correctness-critical.
+ */
+std::size_t estimate_minimizer_count(
+    const std::vector<std::string>& assembly_paths,
+    std::size_t assembly_start,
+    std::size_t assembly_stop,
+    std::size_t windowsize
+) {
+    if (windowsize == std::numeric_limits<std::size_t>::max()) {
+        return 0;
+    }
+    std::size_t est_total_seq_len = 0;
+    for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
+        const auto& assembly_path = assembly_paths[assembly_idx];
+        const std::size_t seq_len_per_byte = is_gzip_fasta(assembly_path)
+            ? gz_fasta_seq_len_per_byte
+            : plain_fasta_seq_len_per_byte;
+        std::error_code ec;
+        const auto file_bytes = std::filesystem::file_size(assembly_path, ec);
+        if (ec) {
+            continue;
+        }
+        est_total_seq_len += static_cast<std::size_t>(file_bytes * seq_len_per_byte);
+    }
+    return (2 * est_total_seq_len) / (windowsize + 1);
+}
+
 } // namespace
 
 WorkerGraph build_worker_graph(
@@ -108,16 +96,14 @@ WorkerGraph build_worker_graph(
     std::size_t worker_id,
     bool low_memory
 ) {
-    // Estimate total minimizer count in all assemblies
-    const auto n_minimizers_est = estimate_minimizer_count(
-        assembly_paths,
-        assembly_start,
-        assembly_stop,
-        windowsize
-    );
     std::vector<RawKmer> raw_kmers;
     if (!low_memory) {
-        raw_kmers.reserve(n_minimizers_est);
+        raw_kmers.reserve(estimate_minimizer_count(
+            assembly_paths,
+            assembly_start,
+            assembly_stop,
+            windowsize
+        ));
     }
 
     WorkerGraph graph;

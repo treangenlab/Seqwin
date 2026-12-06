@@ -6,7 +6,6 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <btllib/minimizer.hpp>
@@ -145,8 +144,8 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
     });
 
     // Build node_offsets and convert assembly_counts to output cursors
-    Array<std::size_t> node_offsets(n_assemblies + 1);
-    node_offsets.front() = 0;
+    graph.node_offsets = Array<std::size_t>(n_assemblies + 1);
+    graph.node_offsets.front() = 0;
 
     std::size_t global_offset = 0;
     for (std::size_t assembly_idx = 0; assembly_idx < n_assemblies; ++assembly_idx) {
@@ -156,12 +155,12 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
             value = global_offset;
             global_offset += count;
         }
-        node_offsets[assembly_idx + 1] = global_offset;
+        graph.node_offsets[assembly_idx + 1] = global_offset;
     }
 
     // Second pass: each chunk writes node indices into its reserved range in each assembly
     // Chunk ranges follow node-index order, so each assembly slice is strictly ascending
-    Array<std::size_t> assembly_nodes(global_offset);
+    graph.assembly_nodes = Array<std::size_t>(global_offset);
     pool.parallel_for(n_nodes, [&](std::size_t node_idx, std::size_t chunk_id) {
         auto* chunk_cursors = assembly_counts.data() + chunk_id * n_assemblies;
         const auto* begin = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx];
@@ -171,14 +170,11 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
         for (const auto* kmer = begin; kmer != end; ++kmer) {
             const auto assembly_idx = record_to_assembly[kmer->record_idx];
             if (assembly_idx != previous_assembly) {
-                assembly_nodes[chunk_cursors[assembly_idx]++] = node_idx;
+                graph.assembly_nodes[chunk_cursors[assembly_idx]++] = node_idx;
                 previous_assembly = assembly_idx;
             }
         }
     });
-
-    graph.assembly_nodes = std::move(assembly_nodes);
-    graph.node_offsets = std::move(node_offsets);
 }
 
 } // namespace

@@ -93,9 +93,11 @@ Array<std::uint32_t> merge_record_offsets(
 
 /**
  * @brief Concatenate worker-local graph arrays in worker order.
+ *
+ * Worker-local arrays are released as they are consumed.
  */
 template <typename T>
-Array<T> concat(
+Array<T> concat_worker_arrays(
     Array<WorkerGraph>& graphs,
     Array<T> WorkerGraph::* member,
     ThreadPool& pool
@@ -131,7 +133,7 @@ Array<T> concat(
 }
 
 /**
- * @brief Sort worker-local nodes, build `Nodes::hashes`, and compute node chunk metadata.
+ * @brief Sort worker-local nodes, compute node chunk metadata, and build `Nodes::hashes`.
  */
 template <typename WorkerNodeT>
 Array<NodeChunk> prepare_node_chunks(
@@ -238,7 +240,7 @@ void merge_node_chunks(
 }
 
 /**
- * @brief Build `Nodes::kmers` for standard mode.
+ * @brief Call `merge_node_chunks` and build `Nodes::kmers` for standard mode.
  *
  * The memory of `worker_nodes` and `WorkerGraph::kmers` is released before returning.
  */
@@ -284,7 +286,7 @@ void merge_nodes(
 }
 
 /**
- * @brief Build `KmerMaps` for low-memory recomputation.
+ * @brief Call `merge_node_chunks` and build `KmerMaps` for low-memory mode.
  *
  * The memory of `worker_nodes` is released before returning.
  */
@@ -346,8 +348,6 @@ KmerMaps merge_nodes_lm(
  *
  * `hashes` must contain the unique node hashes in ascending order (the final node order).
  * The memory of `worker_edges` is released before returning.
- *
- * Edges are merged before nodes to reduce peak memory.
  */
 Array<Edge> merge_edges(
     Array<WorkerEdge>& worker_edges,
@@ -491,14 +491,15 @@ KmerMaps merge_worker_graphs(
     Array<WorkerNodeLM> worker_nodes_lm;
     Array<NodeChunk> chunks;
     if (low_memory) {
-        worker_nodes_lm = concat(graphs, &WorkerGraph::nodes_lm, pool);
+        worker_nodes_lm = concat_worker_arrays(graphs, &WorkerGraph::nodes_lm, pool);
         chunks = prepare_node_chunks(worker_nodes_lm, graph.nodes, graphs.size(), pool);
     } else {
-        worker_nodes = concat(graphs, &WorkerGraph::nodes, pool);
+        worker_nodes = concat_worker_arrays(graphs, &WorkerGraph::nodes, pool);
         chunks = prepare_node_chunks(worker_nodes, graph.nodes, graphs.size(), pool);
     }
 
-    auto worker_edges = concat(graphs, &WorkerGraph::edges, pool);
+    // Edges are merged before nodes to reduce peak memory
+    auto worker_edges = concat_worker_arrays(graphs, &WorkerGraph::edges, pool);
     graph.edges = merge_edges(worker_edges, graph.nodes.hashes, pool);
 
     if (low_memory) {

@@ -33,11 +33,15 @@ using KmerMap = ankerl::unordered_dense::map<
 using KmerMaps = Array<KmerMap>;
 
 /**
- * @brief Merge worker-local k-mer graphs into a single graph.
+ * @brief Merge worker-local k-mer graphs into a globally indexed graph.
+ *
+ * Unlike worker graphs, the merged graph has globally unique nodes sorted by hash,
+ * edges with node indices as endpoints, and global FASTA record indices.
  *
  * In standard mode, materializes `graph.nodes.kmers`.
  * In low-memory mode, returns per-worker k-mer maps for second-pass recomputation.
  *
+ * Global graph arrays are output directly in `graph`.
  * Edges are merged before k-mer materialization or map construction to reduce peak memory.
  * Worker-local arrays are released as they are consumed.
  */
