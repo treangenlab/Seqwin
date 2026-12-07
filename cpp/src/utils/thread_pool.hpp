@@ -80,7 +80,8 @@ public:
         Fn&& fn
     ) {
         using FnType = std::decay_t<Fn>;
-        constexpr bool with_chunk_id = std::is_invocable_v<FnType&, std::size_t, std::size_t>;
+        // MSVC fails to compile without static
+        static constexpr bool with_chunk_id = std::is_invocable_v<FnType&, std::size_t, std::size_t>;
         static_assert(
             with_chunk_id || std::is_invocable_v<FnType&, std::size_t>,
             "parallel_for callback must accept (item_index) or (item_index, chunk_id)"
@@ -111,8 +112,7 @@ public:
             std::size_t start, std::size_t stop, std::size_t chunk_id
         ) {
             for (std::size_t i = start; i < stop; ++i) {
-                // Using with_chunk_id inside this lambda fails to compile on MSVC
-                if constexpr (std::is_invocable_v<FnType&, std::size_t, std::size_t>) {
+                if constexpr (with_chunk_id) {
                     std::invoke(*item_fn, i, chunk_id);
                 } else {
                     std::invoke(*item_fn, i);

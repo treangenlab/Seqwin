@@ -146,7 +146,7 @@ Array<NodeChunk> prepare_node_chunks(
         nodes.hashes.reset();
         return {};
     }
-    constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNodeLM>;
+    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNodeLM>;
 
     lsd_radix_sort(worker_nodes, &WorkerNodeT::hash, pool);
     const auto n_chunks = std::min(pool.size(), worker_nodes.size());
