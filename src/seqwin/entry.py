@@ -34,11 +34,7 @@ from .config import Config, RunState, config_logger, HAS_BLAST, WORKINGDIR
 def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
     """Build the minimizer graph.
     """
-    logger.info(f'Building minimizer graph from {len(assemblies):,} assemblies...')
-    if config.low_memory:
-        logger.warning('- Low-memory mode is enabled; graph construction may take longer')
     tik = perf_counter()
-
     graph = Graph(
         assembly_paths=assemblies.paths,
         kmerlen=config.kmerlen,
@@ -46,11 +42,6 @@ def _build_graph(assemblies: Assemblies, config: Config) -> Graph:
         n_cpu=config.n_cpu,
         low_memory=config.low_memory,
     )
-
-    logger.info(f'- Found {len(graph.nodes.kmers):,} minimizers')
-    logger.info(f'- Found {len(graph.nodes):,} nodes (unique minimizers)')
-    logger.info(f'- Found {len(graph.edges):,} weighted edges')
-
     print_time_delta(perf_counter() - tik)
     return graph
 
@@ -123,14 +114,10 @@ class Seqwin:
         Args:
             config (Config): See `Config` in `config.py`.
         """
-        prefix = config.prefix
-        title = config.title
         overwrite = config.overwrite
-        n_cpu = config.n_cpu
-        version = config.version
 
         # create working dir, or overwrite the existing one
-        working_dir = prefix / title
+        working_dir = config.prefix / config.title
         try:
             # prefix is validated in config.py
             working_dir.mkdir(parents=False, exist_ok=False)
@@ -144,14 +131,14 @@ class Seqwin:
                 overwrite_error(working_dir)
 
         # log to console and file, must happen after working_dir is created
-        config_logger(working_dir / WORKINGDIR.log, logging.INFO)
+        config_logger(working_dir / WORKINGDIR.log, config.verbose)
 
         if created_working_dir:
             logger.info(f'Created output directory {working_dir}')
         else:
             overwrite_warning(working_dir)
-        logger.info(f'Running Seqwin v{version}')
-        if n_cpu == 1:
+        logger.info(f'Running Seqwin v{config.version}')
+        if config.n_cpu == 1:
             logger.warning('Using only one CPU thread, longer running time is expected')
 
         # save configs
@@ -178,13 +165,11 @@ class Seqwin:
         config = self.config
         state = self.state
         assemblies = self.assemblies
-
         overwrite = config.overwrite
-        save_graph = config.save_graph
         working_dir = state.working_dir
 
         graph = _build_graph(assemblies, config)
-        if save_graph:
+        if config.save_graph:
             graph_path = working_dir / WORKINGDIR.graph
             mkdir(graph_path, overwrite=overwrite, verbose=overwrite)
             graph.save(graph_path)
@@ -227,7 +212,7 @@ def run(config: Config) -> Seqwin:
     """Run Seqwin.
 
     Args:
-        config (Config): See `Config` in `config.py`.
+        config (Config): Seqwin configurations.
 
     Returns:
         Seqwin: The Seqwin run instance.

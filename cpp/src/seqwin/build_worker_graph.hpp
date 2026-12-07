@@ -2,20 +2,15 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <memory>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
-#include <utility>
-
-#include <ankerl/unordered_dense.h>
+#include <vector>
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
 
 namespace seqwin::internal {
-
-class ThreadPool;
 
 /**
  * @brief Worker-local k-mer graph node used in low-memory mode.
@@ -143,36 +138,20 @@ struct WorkerGraph {
     std::size_t assembly_stop = 0;
 };
 
-using KmerMap = ankerl::unordered_dense::map<
-    std::uint64_t,
-    std::size_t,
-    ankerl::unordered_dense::hash<std::uint64_t>,
-    std::equal_to<std::uint64_t>,
-    std::allocator<std::pair<std::uint64_t, std::size_t>>,
-    ankerl::unordered_dense::bucket_type::big
->;
-
 /**
- * @brief Per-worker maps from a k-mer hash to its offset in `Nodes::kmers`.
+ * @brief Build the worker-local portion of a minimizer graph.
  *
- * Each worker/hash pair owns a disjoint segment inside `Nodes::kmers`.
- * During low-memory k-mer recomputing, these offsets are advanced as write cursors.
+ * In standard mode, materializes worker-local `kmers` (grouped by hash).
+ * In low-memory mode, skips k-mer materialization and records only the node metadata
+ * needed for second-pass k-mer recomputation.
  */
-using KmerMaps = Array<KmerMap>;
-
-/**
- * @brief Merge worker-local k-mer graphs into a single graph.
- *
- * @param graphs Worker-local graphs produced during parallel graph construction.
- * @param n_assemblies Total number of input assemblies.
- * @param pool Thread pool used for parallel merge steps.
- * @param low_memory If True, return k-mer position metadata to build `kmers` in the second pass.
- * @return Merged k-mer graph and k-mer maps. The second item is empty in standard mode.
- */
-std::pair<Graph, KmerMaps> merge_worker_graphs(
-    Array<WorkerGraph>& graphs,
-    std::size_t n_assemblies,
-    ThreadPool& pool,
+WorkerGraph build_worker_graph(
+    const std::vector<std::string>& assembly_paths,
+    std::size_t kmerlen,
+    std::size_t windowsize,
+    std::size_t assembly_start,
+    std::size_t assembly_stop,
+    std::size_t worker_id,
     bool low_memory
 );
 

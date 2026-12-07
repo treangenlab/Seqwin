@@ -210,6 +210,11 @@ def main(
         help='Reduce peak memory by recomputing minimizers in a second pass.',
         rich_help_panel='Miscellaneous'
     ),
+    verbose: bool = typer.Option(
+        False, '--verbose', '-v', show_default=False,
+        help='Enable debug-level logging.',
+        rich_help_panel='Miscellaneous'
+    ),
     version: bool = typer.Option(
         False, '--version', callback=_print_version, show_default=False, expose_value=False,
         is_eager=True, # run this before any other options
@@ -250,6 +255,7 @@ def main(
             download_only=download_only,
             n_cpu=n_cpu,
             low_memory=low_memory,
+            verbose=verbose,
         )
     except ValidationError as error:
         _raise_validation_error(error, ctx)

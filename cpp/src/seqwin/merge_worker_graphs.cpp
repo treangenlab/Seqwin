@@ -1,13 +1,16 @@
-#include "seqwin/build_internals.hpp"
+#include "seqwin/merge_worker_graphs.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 #include "seqwin/array.hpp"
+#include "seqwin/build_worker_graph.hpp"
+#include "seqwin/graph.hpp"
 #include "seqwin/shared_internals.hpp"
 #include "utils/logging.hpp"
 #include "utils/thread_pool.hpp"
@@ -19,12 +22,9 @@ namespace {
  * @brief Metadata for one contiguous chunk of sorted worker nodes.
  */
 struct NodeChunk {
-    /**
-     * Start of this chunk in the sorted worker nodes.
-     * Might be in the middle of a hash run.
-     */
+    /** Start of this chunk in `worker_nodes`. Might be in the middle of a hash run. */
     std::size_t start = 0;
-    /** End of this chunk in the sorted worker nodes. */
+    /** End of this chunk in `worker_nodes`. */
     std::size_t stop = 0;
     /** Output offset into `Nodes::hashes` and `Nodes::offsets`. */
     std::size_t node_offset = 0;
@@ -55,14 +55,58 @@ struct EdgeChunk {
     bool skip_first = false;
 };
 
-template <typename T, typename MemberPtr>
-Array<T> concat(
+/**
+ * @brief Merge worker-local FASTA record offsets.
+ */
+Array<std::uint32_t> merge_record_offsets(
     Array<WorkerGraph>& graphs,
-    MemberPtr member,
+    std::size_t n_assemblies
+) {
+    if (graphs.size() == 1) {
+        // No worker ran for empty input, but the final graph requires a zero sentinel
+        if (n_assemblies == 0) {
+            return Array<std::uint32_t>(1, 0);
+        }
+        return std::move(graphs[0].record_offsets);
+    }
+
+    // Record index offsets by assembly
+    Array<std::uint32_t> record_offsets(n_assemblies + 1);
+    record_offsets.front() = 0;
+    std::uint32_t total_records = 0;
+    for (auto& worker_graph : graphs) {
+        auto& local_offsets = worker_graph.record_offsets;
+
+        const auto base = total_records;
+        if (local_offsets.back() > std::numeric_limits<std::uint32_t>::max() - total_records) {
+            throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
+        }
+        total_records += local_offsets.back();
+
+        for (std::size_t i = 1; i < local_offsets.size(); ++i) {
+            record_offsets[worker_graph.assembly_start + i] = base + local_offsets[i];
+        }
+        local_offsets.reset();
+    }
+    return record_offsets;
+}
+
+/**
+ * @brief Concatenate worker-local graph arrays in worker order.
+ *
+ * Worker-local arrays are released as they are consumed.
+ */
+template <typename T>
+Array<T> concat_worker_arrays(
+    Array<WorkerGraph>& graphs,
+    Array<T> WorkerGraph::* member,
     ThreadPool& pool
 ) {
     if (graphs.empty()) {
         return {};
+    }
+    if (graphs.size() == 1) {
+        return std::move(graphs[0].*member);
     }
 
     Array<std::size_t> offsets(graphs.size() + 1);
@@ -88,61 +132,38 @@ Array<T> concat(
     return out;
 }
 
-Array<WorkerNode> concat_nodes(
-    Array<WorkerGraph>& graphs,
-    ThreadPool& pool
-) {
-    return concat<WorkerNode>(graphs, &WorkerGraph::nodes, pool);
-}
-
-Array<WorkerNodeLM> concat_nodes_lm(
-    Array<WorkerGraph>& graphs,
-    ThreadPool& pool
-) {
-    return concat<WorkerNodeLM>(graphs, &WorkerGraph::nodes_lm, pool);
-}
-
-Array<WorkerEdge> concat_edges(
-    Array<WorkerGraph>& graphs,
-    ThreadPool& pool
-) {
-    return concat<WorkerEdge>(graphs, &WorkerGraph::edges, pool);
-}
-
 /**
- * @brief Sort worker-local nodes, build `Nodes::hashes`, and compute node chunk metadata.
- *
- * `n_workers` is used for preparing low-memory metadata. Pass 0 for standard mode.
+ * @brief Sort worker-local nodes, compute node chunk metadata, and build `Nodes::hashes`.
  */
 template <typename WorkerNodeT>
-static Array<NodeChunk> prepare_node_chunks(
+Array<NodeChunk> prepare_node_chunks(
     Array<WorkerNodeT>& worker_nodes,
-    std::size_t n_workers,
     Nodes& nodes,
+    std::size_t n_workers,
     ThreadPool& pool
 ) {
-    const std::size_t n_worker_nodes = worker_nodes.size();
-    if (n_worker_nodes == 0) {
+    if (worker_nodes.empty()) {
         nodes.hashes.reset();
         return {};
     }
+    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNodeLM>;
 
     lsd_radix_sort(worker_nodes, &WorkerNodeT::hash, pool);
-    const auto n_chunks = std::min(pool.size(), n_worker_nodes);
+    const auto n_chunks = std::min(pool.size(), worker_nodes.size());
     Array<NodeChunk> chunks(n_chunks);
 
-    pool.parallel_for_chunks(n_worker_nodes, [&](
+    pool.parallel_for_chunks(worker_nodes.size(), [&](
         std::size_t start, std::size_t stop, std::size_t chunk_id
     ) {
         NodeChunk chunk;
         chunk.start = start;
         chunk.stop = stop;
-        if (n_workers != 0) {
+        if constexpr (low_memory) {
             chunk.worker_counts = Array<std::size_t>(n_workers, 0);
         }
         for (std::size_t i = start; i < stop; ++i) {
             const auto& worker_node = worker_nodes[i];
-            if (n_workers != 0) {
+            if constexpr (low_memory) {
                 ++chunk.worker_counts[worker_node.worker_id()];
             }
             if (i == 0 || worker_nodes[i - 1].hash != worker_node.hash) {
@@ -186,15 +207,14 @@ static Array<NodeChunk> prepare_node_chunks(
  * Requires non-empty chunks. Callers handle empty graphs.
  */
 template <typename WorkerNodeT, typename VisitWorkerNode>
-static void merge_node_chunks(
+void merge_node_chunks(
     const Array<WorkerNodeT>& worker_nodes,
     const Array<NodeChunk>& chunks,
     Nodes& nodes,
     ThreadPool& pool,
     VisitWorkerNode&& visit_worker_node
 ) {
-    const std::size_t n_nodes = chunks.back().node_offset + chunks.back().node_count;
-    nodes.offsets = Array<std::size_t>(n_nodes + 1);
+    nodes.offsets = Array<std::size_t>(nodes.size() + 1);
 
     pool.parallel_for(chunks.size(), [&](std::size_t chunk_id) {
         const auto& chunk = chunks[chunk_id];
@@ -203,12 +223,10 @@ static void merge_node_chunks(
 
         for (std::size_t i = chunk.start; i < chunk.stop; ++i) {
             const auto& worker_node = worker_nodes[i];
-            const auto hash = worker_node.hash;
-
-            if (i == 0 || worker_nodes[i - 1].hash != hash) {
+            if (i == 0 || worker_nodes[i - 1].hash != worker_node.hash) {
                 nodes.offsets[node_cursor++] = kmer_cursor;
             }
-            visit_worker_node(worker_node, hash, kmer_cursor, chunk_id);
+            visit_worker_node(worker_node, kmer_cursor, chunk_id);
             kmer_cursor += worker_node.count();
         }
         if (node_cursor != chunk.node_offset + chunk.node_count) {
@@ -218,20 +236,20 @@ static void merge_node_chunks(
             throw std::logic_error("Merge chunk produced unexpected k-mer count");
         }
     });
-    nodes.offsets[n_nodes] = chunks.back().kmer_offset + chunks.back().kmer_count;
+    nodes.offsets[nodes.size()] = chunks.back().kmer_offset + chunks.back().kmer_count;
 }
 
 /**
- * @brief Build `Nodes::kmers` for standard mode.
+ * @brief Call `merge_node_chunks` and build `Nodes::kmers` for standard mode.
  *
  * The memory of `worker_nodes` and `WorkerGraph::kmers` is released before returning.
  */
-static void merge_nodes(
+void merge_nodes(
     Array<WorkerNode>& worker_nodes,
     const Array<NodeChunk>& chunks,
-    Array<WorkerGraph>& graphs,
-    const Array<std::uint32_t>& worker_record_offsets,
     Nodes& nodes,
+    const Array<std::uint32_t>& record_offsets,
+    Array<WorkerGraph>& graphs,
     ThreadPool& pool
 ) {
     if (worker_nodes.empty()) {
@@ -243,13 +261,12 @@ static void merge_nodes(
     nodes.kmers = Array<Kmer>(chunks.back().kmer_offset + chunks.back().kmer_count);
     merge_node_chunks(worker_nodes, chunks, nodes, pool, [&](
         const WorkerNode& worker_node,
-        std::uint64_t,
         std::size_t kmer_cursor,
         std::size_t
     ) {
-        const auto worker_id = worker_node.worker_id();
-        const auto& local_kmers = graphs[worker_id].kmers;
-        const auto record_offset = worker_record_offsets[worker_id];
+        const auto& worker_graph = graphs[worker_node.worker_id()];
+        const auto& local_kmers = worker_graph.kmers;
+        const auto record_offset = record_offsets[worker_graph.assembly_start];
         const auto* begin = local_kmers.data() + worker_node.offset;
         std::transform(
             begin,
@@ -269,26 +286,24 @@ static void merge_nodes(
 }
 
 /**
- * @brief Build `KmerMaps` for low-memory recomputation.
+ * @brief Call `merge_node_chunks` and build `KmerMaps` for low-memory mode.
  *
  * The memory of `worker_nodes` is released before returning.
  */
-static KmerMaps merge_nodes_lm(
+KmerMaps merge_nodes_lm(
     Array<WorkerNodeLM>& worker_nodes,
-    const Array<NodeChunk>& chunks,
-    const Array<WorkerGraph>& graphs,
+    Array<NodeChunk>& chunks,
     Nodes& nodes,
+    const Array<WorkerGraph>& graphs,
     ThreadPool& pool
 ) {
-    using MapEntries = KmerMap::value_container_type;
-
-    const std::size_t n_chunks = chunks.size();
     const std::size_t n_workers = graphs.size();
     KmerMaps kmer_maps(n_workers);
     if (worker_nodes.empty()) {
         nodes.offsets = Array<std::size_t>(1, 0);
         return kmer_maps;
     }
+    using MapEntries = KmerMap::value_container_type;
 
     // Dense key/value arrays for each KmerMap
     Array<MapEntries> map_entries(n_workers);
@@ -297,12 +312,13 @@ static KmerMaps merge_nodes_lm(
     });
 
     // Convert per-chunk worker counts to write cursors into map_entries
-    Array<std::size_t> entry_cursors(n_chunks * n_workers);
     for (std::size_t worker_id = 0; worker_id < n_workers; ++worker_id) {
         std::size_t cursor = 0;
-        for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
-            entry_cursors[chunk_id * n_workers + worker_id] = cursor;
-            cursor += chunks[chunk_id].worker_counts[worker_id];
+        for (auto& chunk : chunks) {
+            auto& chunk_cursor = chunk.worker_counts[worker_id];
+            const auto count = chunk_cursor;
+            chunk_cursor = cursor;
+            cursor += count;
         }
         if (cursor != graphs[worker_id].n_nodes) {
             throw std::logic_error("Worker-node scatter count does not match worker graph");
@@ -311,13 +327,12 @@ static KmerMaps merge_nodes_lm(
 
     merge_node_chunks(worker_nodes, chunks, nodes, pool, [&](
         const WorkerNodeLM& worker_node,
-        std::uint64_t hash,
         std::size_t kmer_cursor,
         std::size_t chunk_id
     ) {
         const auto worker_id = worker_node.worker_id();
-        auto& cursor = entry_cursors[chunk_id * n_workers + worker_id];
-        map_entries[worker_id][cursor++] = {hash, kmer_cursor};
+        auto& cursor = chunks[chunk_id].worker_counts[worker_id];
+        map_entries[worker_id][cursor++] = {worker_node.hash, kmer_cursor};
     });
     worker_nodes.reset();
 
@@ -333,37 +348,39 @@ static KmerMaps merge_nodes_lm(
  *
  * `hashes` must contain the unique node hashes in ascending order (the final node order).
  * The memory of `worker_edges` is released before returning.
- *
- * Edges are merged before nodes to reduce peak memory.
  */
-static Array<Edge> merge_edges(
+Array<Edge> merge_edges(
     Array<WorkerEdge>& worker_edges,
     const Array<std::uint64_t>& hashes,
     ThreadPool& pool
 ) {
-    const std::size_t n_worker_edges = worker_edges.size();
-    if (n_worker_edges == 0) {
+    if (worker_edges.empty()) {
         return {};
     }
+    const auto convert_endpoint = [&](
+        std::uint64_t endpoint,
+        const std::uint64_t*& hash
+    ) {
+        while (hash != hashes.end() && *hash < endpoint) {
+            ++hash;
+        }
+        if (hash == hashes.end() || *hash != endpoint) {
+            throw std::logic_error("Edge endpoint does not correspond to a node");
+        }
+        return static_cast<std::size_t>(hash - hashes.begin());
+    };
 
     // Convert second endpoints to node indices
     lsd_radix_sort(worker_edges, &WorkerEdge::second, pool);
-    pool.parallel_for_chunks(n_worker_edges, [&](
+    pool.parallel_for_chunks(worker_edges.size(), [&](
         std::size_t start, std::size_t stop, std::size_t
     ) {
         auto* begin = worker_edges.data() + start;
         const auto* end = worker_edges.data() + stop;
-        const auto* hash = std::lower_bound(
-            hashes.begin(), hashes.end(), begin->second
-        );
+        const auto* hash = std::lower_bound(hashes.begin(), hashes.end(), begin->second);
+
         for (auto* edge = begin; edge != end; ++edge) {
-            while (hash != hashes.end() && *hash < edge->second) {
-                ++hash;
-            }
-            if (hash == hashes.end() || *hash != edge->second) {
-                throw std::logic_error("Edge endpoint does not correspond to a node");
-            }
-            edge->second = static_cast<std::size_t>(hash - hashes.begin());
+            edge->second = convert_endpoint(edge->second, hash);
         }
     });
 
@@ -371,26 +388,18 @@ static Array<Edge> merge_edges(
     lsd_radix_sort(worker_edges, &WorkerEdge::first, pool);
     // Convert first endpoints and compact duplicate runs in each chunk, in parallel
     // Runs crossing chunk boundaries are handled later
-    Array<EdgeChunk> chunks(std::min(pool.size(), n_worker_edges));
-    pool.parallel_for_chunks(n_worker_edges, [&](
+    Array<EdgeChunk> chunks(std::min(pool.size(), worker_edges.size()));
+    pool.parallel_for_chunks(worker_edges.size(), [&](
         std::size_t start, std::size_t stop, std::size_t chunk_id
     ) {
         auto* begin = worker_edges.data() + start;
         const auto* end = worker_edges.data() + stop;
-        const auto* hash = std::lower_bound(
-            hashes.begin(), hashes.end(), begin->first
-        );
+        const auto* hash = std::lower_bound(hashes.begin(), hashes.end(), begin->first);
+
         // Compacted edges are written to the prefix of this chunk
         auto* write = begin;
         for (const auto* read = begin; read != end; ++read) {
-            while (hash != hashes.end() && *hash < read->first) {
-                ++hash;
-            }
-            if (hash == hashes.end() || *hash != read->first) {
-                throw std::logic_error("Edge endpoint does not correspond to a node");
-            }
-
-            const auto node_idx = static_cast<std::size_t>(hash - hashes.begin());
+            const auto node_idx = convert_endpoint(read->first, hash);
             if (
                 write != begin &&
                 write[-1].first == node_idx &&
@@ -465,104 +474,41 @@ static Array<Edge> merge_edges(
 
 } // namespace
 
-std::pair<Graph, KmerMaps> merge_worker_graphs(
+KmerMaps merge_worker_graphs(
     Array<WorkerGraph>& graphs,
     std::size_t n_assemblies,
+    Graph& graph,
     ThreadPool& pool,
     bool low_memory
 ) {
-    if (graphs.size() == 1) {
-        auto& worker_graph = graphs[0];
-        // No worker ran for empty input, but the final graph requires a zero sentinel
-        if (n_assemblies == 0) {
-            worker_graph.record_offsets = Array<std::uint32_t>(1, 0);
-        }
+    graph.record_offsets = merge_record_offsets(graphs, n_assemblies);
 
-        Nodes nodes;
-        Array<NodeChunk> chunks;
-        if (low_memory) {
-            chunks = prepare_node_chunks(worker_graph.nodes_lm, graphs.size(), nodes, pool);
-        } else {
-            chunks = prepare_node_chunks(worker_graph.nodes, 0, nodes, pool);
-        }
-        auto edges = merge_edges(worker_graph.edges, nodes.hashes, pool);
-
-        KmerMaps kmer_maps;
-        if (low_memory) {
-            kmer_maps = merge_nodes_lm(worker_graph.nodes_lm, chunks, graphs, nodes, pool);
-        } else {
-            merge_nodes(
-                worker_graph.nodes, chunks, graphs, Array<std::uint32_t>(1, 0), nodes, pool
-            );
-        }
-
-        return {
-            Graph{
-                std::move(nodes),
-                std::move(edges),
-                std::move(worker_graph.record_offsets)
-            },
-            std::move(kmer_maps)
-        };
-    }
-
-    log_python("- Merging from ", graphs.size(), " workers...");
-
-    // Record index offsets by worker
-    Array<std::uint32_t> worker_record_offsets(graphs.size());
-    // Record index offsets in by assembly
-    Array<std::uint32_t> record_offsets(n_assemblies + 1);
-    record_offsets.front() = 0;
-
-    std::uint32_t total_records = 0;
-    for (std::size_t worker_id = 0; worker_id < graphs.size(); ++worker_id) {
-        auto& worker_graph = graphs[worker_id];
-        auto& local_offsets = worker_graph.record_offsets;
-
-        const auto base = total_records;
-        worker_record_offsets[worker_id] = base;
-        if (local_offsets.back() > std::numeric_limits<std::uint32_t>::max() - total_records) {
-            throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
-        }
-        total_records += local_offsets.back();
-
-        for (std::size_t i = 1; i < local_offsets.size(); ++i) {
-            record_offsets[worker_graph.assembly_start + i] = base + local_offsets[i];
-        }
-        local_offsets.reset();
-    }
-
+    log_python(LogLevel::DEBUG, "- Preparing to merge worker nodes...");
     Array<WorkerNode> worker_nodes;
     Array<WorkerNodeLM> worker_nodes_lm;
-    Nodes nodes;
     Array<NodeChunk> chunks;
     if (low_memory) {
-        worker_nodes_lm = concat_nodes_lm(graphs, pool);
-        chunks = prepare_node_chunks(worker_nodes_lm, graphs.size(), nodes, pool);
+        worker_nodes_lm = concat_worker_arrays(graphs, &WorkerGraph::nodes_lm, pool);
+        chunks = prepare_node_chunks(worker_nodes_lm, graph.nodes, graphs.size(), pool);
     } else {
-        worker_nodes = concat_nodes(graphs, pool);
-        chunks = prepare_node_chunks(worker_nodes, 0, nodes, pool);
+        worker_nodes = concat_worker_arrays(graphs, &WorkerGraph::nodes, pool);
+        chunks = prepare_node_chunks(worker_nodes, graph.nodes, graphs.size(), pool);
     }
-    auto worker_edges = concat_edges(graphs, pool);
-    auto edges = merge_edges(worker_edges, nodes.hashes, pool);
+    log_python(LogLevel::DEBUG, "- Found ", graph.nodes.size(), " unique nodes");
 
-    KmerMaps kmer_maps;
+    // Edges are merged before nodes to reduce peak memory
+    log_python(LogLevel::DEBUG, "- Merging worker edges...");
+    auto worker_edges = concat_worker_arrays(graphs, &WorkerGraph::edges, pool);
+    graph.edges = merge_edges(worker_edges, graph.nodes.hashes, pool);
+    log_python(LogLevel::DEBUG, "- Found ", graph.edges.size(), " unique edges");
+
     if (low_memory) {
-        kmer_maps = merge_nodes_lm(worker_nodes_lm, chunks, graphs, nodes, pool);
-    } else {
-        merge_nodes(
-            worker_nodes, chunks, graphs, worker_record_offsets, nodes, pool
-        );
+        log_python(LogLevel::DEBUG, "- Merging worker nodes and constructing k-mer maps...");
+        return merge_nodes_lm(worker_nodes_lm, chunks, graph.nodes, graphs, pool);
     }
-
-    return {
-        Graph{
-            std::move(nodes),
-            std::move(edges),
-            std::move(record_offsets)
-        },
-        std::move(kmer_maps)
-    };
+    log_python(LogLevel::DEBUG, "- Merging worker nodes and materializing minimizers...");
+    merge_nodes(worker_nodes, chunks, graph.nodes, graph.record_offsets, graphs, pool);
+    return {};
 }
 
 } // namespace seqwin::internal

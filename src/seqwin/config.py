@@ -88,6 +88,7 @@ class Config(BaseModel):
 
         n_cpu (int): Number of parallel processes or threads to use. [4]
         low_memory (bool): If True, reduce peak memory by recomputing minimizers in a second pass. [False]
+        verbose (bool): If True, enable debug-level logging. [False]
         version (str): Seqwin version.
     """
     # Inputs
@@ -135,6 +136,7 @@ class Config(BaseModel):
     # Miscellaneous
     n_cpu: int = Field(default=4, ge=1)
     low_memory: bool = False
+    verbose: bool = False
 
     @computed_field
     @cached_property
@@ -290,12 +292,12 @@ class BlastConfig:
     batch_size: int = 1000
 
 
-def config_logger(file: Path, level: int) -> None:
+def config_logger(file: Path, verbose: bool = False) -> None:
     """Configure console and file handlers for the `seqwin` logger.
 
     Args:
         file (Path): Path to the log file.
-        level (int): Logging level (e.g., `logging.INFO`).
+        verbose (bool): If True, enable debug-level logging. [False]
     """
     log_formatter = logging.Formatter(
         fmt='%(asctime)s | %(levelname)-8s | %(message)s',
@@ -313,7 +315,7 @@ def config_logger(file: Path, level: int) -> None:
     logger.handlers.clear()
     logger.addHandler(console_handler)
     logger.addHandler(file_handler)
-    logger.setLevel(level)
+    logger.setLevel(logging.DEBUG if verbose else logging.INFO)
     logger.propagate = False
 
 

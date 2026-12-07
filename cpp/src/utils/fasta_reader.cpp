@@ -20,18 +20,6 @@ constexpr std::size_t gz_read_buf_size = 1U << 18;
 /** Size of zlib's internal I/O buffer (128 KiB). */
 constexpr unsigned gz_internal_buf_size = 1U << 17;
 
-bool ends_with(
-    std::string_view text,
-    std::string_view suffix
-) {
-    return text.size() >= suffix.size() && std::equal(
-        suffix.rbegin(), suffix.rend(), text.rbegin(),
-        [](unsigned char left, unsigned char right) {
-            return std::tolower(left) == std::tolower(right);
-        }
-    );
-}
-
 std::string extract_id(std::string_view header) {
     const std::size_t id_stop = header.find_first_of(" \t\n\r\f\v");
     if (id_stop == std::string_view::npos) {
@@ -266,8 +254,18 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
 
 } // namespace
 
+bool is_gzip_fasta(std::string_view path) {
+    constexpr std::string_view suffix = ".gz";
+    return path.size() >= suffix.size() && std::equal(
+        suffix.rbegin(), suffix.rend(), path.rbegin(),
+        [](unsigned char left, unsigned char right) {
+            return std::tolower(left) == std::tolower(right);
+        }
+    );
+}
+
 std::vector<FastaRecord> read_fasta(const std::string& path) {
-    if (ends_with(path, ".gz")) {
+    if (is_gzip_fasta(path)) {
         return read_gz_fasta(path);
     }
     return read_plain_fasta(path);

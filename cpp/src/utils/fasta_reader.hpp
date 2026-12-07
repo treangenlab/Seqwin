@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace seqwin::internal {
@@ -15,6 +16,14 @@ struct FastaRecord {
     /** FASTA record sequence. */
     std::string sequence;
 };
+
+/**
+ * @brief Check whether a FASTA path has a case-insensitive `.gz` suffix.
+ *
+ * @param path Path to a FASTA file.
+ * @return True if the path has a `.gz` suffix, ignoring case.
+ */
+bool is_gzip_fasta(std::string_view path);
 
 /**
  * @brief Read records from a plain-text or gzip-compressed FASTA file.
