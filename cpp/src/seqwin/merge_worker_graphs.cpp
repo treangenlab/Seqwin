@@ -481,12 +481,9 @@ KmerMaps merge_worker_graphs(
     ThreadPool& pool,
     bool low_memory
 ) {
-    if (graphs.size() > 1) {
-        log_python("- Merging from ", graphs.size(), " workers...");
-    }
-
     graph.record_offsets = merge_record_offsets(graphs, n_assemblies);
 
+    log_python(LogLevel::DEBUG, "- Preparing to merge worker nodes...");
     Array<WorkerNode> worker_nodes;
     Array<WorkerNodeLM> worker_nodes_lm;
     Array<NodeChunk> chunks;
@@ -497,14 +494,19 @@ KmerMaps merge_worker_graphs(
         worker_nodes = concat_worker_arrays(graphs, &WorkerGraph::nodes, pool);
         chunks = prepare_node_chunks(worker_nodes, graph.nodes, graphs.size(), pool);
     }
+    log_python(LogLevel::DEBUG, "- Found ", graph.nodes.size(), " unique nodes");
 
     // Edges are merged before nodes to reduce peak memory
+    log_python(LogLevel::DEBUG, "- Merging worker edges...");
     auto worker_edges = concat_worker_arrays(graphs, &WorkerGraph::edges, pool);
     graph.edges = merge_edges(worker_edges, graph.nodes.hashes, pool);
+    log_python(LogLevel::DEBUG, "- Found ", graph.edges.size(), " unique edges");
 
     if (low_memory) {
+        log_python(LogLevel::DEBUG, "- Merging worker nodes and constructing k-mer maps...");
         return merge_nodes_lm(worker_nodes_lm, chunks, graph.nodes, graphs, pool);
     }
+    log_python(LogLevel::DEBUG, "- Merging worker nodes and materializing minimizers...");
     merge_nodes(worker_nodes, chunks, graph.nodes, graph.record_offsets, graphs, pool);
     return {};
 }

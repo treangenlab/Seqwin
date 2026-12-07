@@ -206,8 +206,14 @@ Graph build(
         throw std::runtime_error("Number of workers exceeds worker-node range");
     }
     internal::ThreadPool pool(n_workers);
+    log_python("Building minimizer graph from ", n_assemblies, " assemblies...");
+    log_python("- Parameters: k=", kmerlen, ", w=", windowsize, ", workers=", n_workers);
+    if (low_memory) {
+        log_python("- Low-memory mode enabled (two-pass minimizer computation)");
+    }
 
     Array<internal::WorkerGraph> graphs(n_workers);
+    log_python("- Building worker graphs...");
     pool.parallel_for_chunks(n_assemblies, [&](
         std::size_t start, std::size_t stop, std::size_t worker_id
     ) {
@@ -223,8 +229,24 @@ Graph build(
     });
     // Release retained allocator pages of destroyed worker maps
     internal::trim_heap();
+    for (std::size_t worker_id = 0; worker_id < graphs.size(); ++worker_id) {
+        const auto& worker_graph = graphs[worker_id];
+        if (worker_graph.record_offsets.empty()) {
+            continue;
+        }
+        log_python(
+            LogLevel::DEBUG,
+            "- Worker ", worker_id,
+            ": assemblies=", worker_graph.assembly_stop - worker_graph.assembly_start,
+            ", records=", worker_graph.record_offsets.back(),
+            ", minimizers=", worker_graph.n_kmers,
+            ", nodes=", worker_graph.n_nodes,
+            ", edges=", worker_graph.edges.size()
+        );
+    }
 
     Graph graph;
+    log_python(n_workers == 1 ? "- Finalizing graph..." : "- Merging worker graphs...");
     auto kmer_maps = internal::merge_worker_graphs(
         graphs,
         n_assemblies,
@@ -235,7 +257,7 @@ Graph build(
     internal::trim_heap();
 
     if (low_memory) {
-        log_python("- Recomputing minimizers for low-memory mode...");
+        log_python("- Recomputing minimizers from input assemblies...");
         graph.nodes.kmers = internal::recompute_kmers(
             assembly_paths,
             kmerlen,
@@ -248,10 +270,13 @@ Graph build(
     }
     internal::trim_heap();
 
-    log_python("- Building assembly-to-node index...");
+    log_python("- Building assembly-to-node index and calculating node prevalences...");
     internal::build_assembly_nodes(graph, pool);
     internal::trim_heap();
 
+    log_python("- Graph contains ", graph.nodes.kmers.size(), " minimizers");
+    log_python("- Graph contains ", graph.nodes.size(), " nodes (unique minimizer hashes)");
+    log_python("- Graph contains ", graph.edges.size(), " weighted edges");
     return graph;
 }
 
