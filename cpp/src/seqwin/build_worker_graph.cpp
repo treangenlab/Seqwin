@@ -5,13 +5,13 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
 
+#include <ankerl/huge_page_allocator.h>
 #include <ankerl/unordered_dense.h>
 #include <btllib/minimizer.hpp>
 
@@ -24,20 +24,20 @@ namespace {
 
 constexpr std::size_t plain_fasta_seq_len_per_byte = 1;
 constexpr std::size_t gz_fasta_seq_len_per_byte = 4;
+constexpr std::size_t map_segment_size = 16 * 1024 * 1024;
 
 struct RawKmer {
     std::uint64_t hash;
     Kmer kmer;
 };
 
-/** Maps nodes to their k-mer occurrence counts. */
-using NodeMap = ankerl::unordered_dense::segmented_map<
-    std::uint64_t,
-    std::size_t,
+using NodeMap = ankerl::unordered_dense::huge_page::segmented_map<
+    std::uint64_t, // K-mer hash
+    std::size_t, // Occurrence count
     ankerl::unordered_dense::hash<std::uint64_t>,
     std::equal_to<std::uint64_t>,
-    std::allocator<std::pair<std::uint64_t, std::size_t>>,
-    ankerl::unordered_dense::bucket_type::group_big
+    ankerl::unordered_dense::bucket_type::group_big,
+    map_segment_size
 >;
 
 using EdgeKey = std::pair<std::uint64_t, std::uint64_t>;
@@ -47,13 +47,13 @@ struct EdgeState {
     std::uint32_t last_seen_assembly = std::numeric_limits<std::uint32_t>::max();
 };
 
-using EdgeMap = ankerl::unordered_dense::segmented_map<
+using EdgeMap = ankerl::unordered_dense::huge_page::segmented_map<
     EdgeKey,
     EdgeState,
     ankerl::unordered_dense::hash<EdgeKey>,
     std::equal_to<EdgeKey>,
-    std::allocator<std::pair<EdgeKey, EdgeState>>,
-    ankerl::unordered_dense::bucket_type::group_big
+    ankerl::unordered_dense::bucket_type::group_big,
+    map_segment_size
 >;
 
 /**
@@ -167,21 +167,31 @@ WorkerGraph build_worker_graph(
         graph.record_offsets[assembly_idx - assembly_start + 1] = record_idx;
     }
 
+    // Release node_map buckets for low-memory mode
+    graph.n_nodes = node_map.size();
+    NodeMap::value_container_type node_entries;
+    if (low_memory) {
+        node_entries = std::move(node_map).extract();
+        NodeMap{}.swap(node_map);
+    }
     // Materialize edges first to reduce peak memory
-    graph.edges = Array<WorkerEdge>(edge_map.size());
+    auto edge_entries = std::move(edge_map).extract();
+    EdgeMap{}.swap(edge_map);
+    graph.edges = Array<WorkerEdge>(edge_entries.size());
     std::size_t edge_i = 0;
-    for (const auto& [key, state] : edge_map) {
+    for (const auto& [key, state] : edge_entries) {
         graph.edges[edge_i++] = WorkerEdge{key.first, key.second, state.weight};
     }
-    EdgeMap{}.swap(edge_map);
+    EdgeMap::value_container_type{}.swap(edge_entries);
 
-    graph.n_nodes = node_map.size();
+    // Materialize nodes
     std::size_t node_i = 0;
     if (low_memory) {
         graph.nodes_lm = Array<WorkerNodeLM>(graph.n_nodes);
-        for (const auto& [hash, count] : node_map) {
+        for (const auto& [hash, count] : node_entries) {
             graph.nodes_lm[node_i++] = WorkerNodeLM{hash, count, worker_id};
         }
+        NodeMap::value_container_type{}.swap(node_entries);
     } else {
         graph.nodes = Array<WorkerNode>(graph.n_nodes);
         graph.kmers = Array<Kmer>(graph.n_kmers);
@@ -208,9 +218,9 @@ WorkerGraph build_worker_graph(
             }
             graph.kmers[node_it->second++] = rk.kmer;
         }
+        NodeMap{}.swap(node_map);
         std::vector<RawKmer>().swap(raw_kmers);
     }
-    NodeMap{}.swap(node_map);
 
     return graph;
 }

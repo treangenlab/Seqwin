@@ -3,9 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <utility>
 
+#include <ankerl/huge_page_allocator.h>
 #include <ankerl/unordered_dense.h>
 
 #include "seqwin/array.hpp"
@@ -15,12 +15,11 @@
 
 namespace seqwin::internal {
 
-using KmerMap = ankerl::unordered_dense::map<
+using KmerMap = ankerl::unordered_dense::huge_page::map<
     std::uint64_t,
     std::size_t,
     ankerl::unordered_dense::hash<std::uint64_t>,
     std::equal_to<std::uint64_t>,
-    std::allocator<std::pair<std::uint64_t, std::size_t>>,
     ankerl::unordered_dense::bucket_type::group_big
 >;
 
