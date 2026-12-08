@@ -21,7 +21,7 @@ using KmerMap = ankerl::unordered_dense::map<
     ankerl::unordered_dense::hash<std::uint64_t>,
     std::equal_to<std::uint64_t>,
     std::allocator<std::pair<std::uint64_t, std::size_t>>,
-    ankerl::unordered_dense::bucket_type::big
+    ankerl::unordered_dense::bucket_type::group_big
 >;
 
 /**

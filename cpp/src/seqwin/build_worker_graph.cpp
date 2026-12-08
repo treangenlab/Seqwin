@@ -37,7 +37,7 @@ using NodeMap = ankerl::unordered_dense::segmented_map<
     ankerl::unordered_dense::hash<std::uint64_t>,
     std::equal_to<std::uint64_t>,
     std::allocator<std::pair<std::uint64_t, std::size_t>>,
-    ankerl::unordered_dense::bucket_type::big
+    ankerl::unordered_dense::bucket_type::group_big
 >;
 
 using EdgeKey = std::pair<std::uint64_t, std::uint64_t>;
@@ -53,7 +53,7 @@ using EdgeMap = ankerl::unordered_dense::segmented_map<
     ankerl::unordered_dense::hash<EdgeKey>,
     std::equal_to<EdgeKey>,
     std::allocator<std::pair<EdgeKey, EdgeState>>,
-    ankerl::unordered_dense::bucket_type::big
+    ankerl::unordered_dense::bucket_type::group_big
 >;
 
 /**
