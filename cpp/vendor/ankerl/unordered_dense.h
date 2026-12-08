@@ -1806,7 +1806,13 @@ public:
     }
     // Replaces the array with num_groups empty groups.
     void resize(std::size_t num_groups) {
-        adopt(make(num_groups, nullptr), num_groups);
+        static_assert(std::is_nothrow_default_constructible_v<block>);
+
+        auto p = traits::allocate(alloc(), num_groups);
+        auto* raw = std::addressof(*p);
+        // Release the old array after allocation succeeds and before touching the new pages.
+        adopt(p, num_groups);
+        std::uninitialized_value_construct_n(raw, num_groups);
     }
     void assign(group_storage const& other) {
         if (other.m_size == 0) {
@@ -2914,9 +2920,9 @@ private:
         // map "other" is now already usable, it's empty.
     }
 
-    // Back to what a default constructed table holds. An assignment gives the buckets back before
-    // it knows whether it can build new ones, and in between the table holds values it has no way
-    // to find -- size() elements and no bucket array at all, which no operation is prepared for. If
+    // Back to the value and index state of a default constructed table. An assignment gives the
+    // buckets back before it knows whether it can build new ones, and in between the table holds
+    // values it has no way to find -- size() elements and no bucket array at all, which no operation is prepared for. If
     // an exception leaves that window this is where it lands: assignment owes the basic guarantee,
     // which means valid and not merely non-leaking, and with no buckets the only valid state is
     // empty. Every step is noexcept, so the recovery cannot fail on its way out.
@@ -2946,12 +2952,11 @@ private:
     void allocate_buckets_from_shift(std::uint8_t shifts) {
         static_assert(!is_view_v, "map_view and set_view are read only");
         auto const num_groups = calc_num_groups(shifts);
-        {
-            // Built beside the old array rather than over it, so that a failure here leaves the
-            // table exactly as it was. Callers used to give the old array back first, which made
-            // this the only allocation alive -- and made a failure leave them holding values with
-            // no buckets to find them by, which is not a state anything can recover from without
-            // allocating again.
+        if constexpr (std::is_same_v<bucket_container_type, group_storage<Bucket, allocator_type>>) {
+            m_buckets.resize(num_groups);
+        } else {
+            // A custom container's resize may throw after changing its storage. Keep the old
+            // index until the replacement is ready.
             auto fresh = bucket_container_type(m_buckets.get_allocator());
             fresh.resize(num_groups);
             m_buckets.take(fresh);
@@ -4361,6 +4366,14 @@ public:
         return values;
     }
 
+    // Seqwin API: moves out the values and releases the index without clearing its metadata.
+    auto extract_and_release() && -> value_container_type {
+        static_assert(!is_view_v, "map_view and set_view are read only");
+        auto values = std::move(m_values);
+        reset_to_empty();
+        return values;
+    }
+
     // nonstandard API:
     // Discards the internally held container and replaces it with the one passed. Erases non-unique elements.
     auto replace(value_container_type&& container) {
@@ -5087,10 +5100,9 @@ public:
     // its own source to stay right.
     //
     // Read from the array rather than from m_shifts, so it cannot describe an array that is not
-    // there; allocate_buckets_from_shift() resizes a fresh container exactly once, so what the
-    // block vector holds is also what it asked for. Bytes asked for, not resident pages, and the
-    // index only: the values are `values().capacity() * sizeof(value_type)`, and they are the
-    // larger of the two for anything but a small value.
+    // there; each resize of the built-in storage allocates exactly the requested number of groups.
+    // This counts the requested index bytes. The values account for
+    // `values().capacity() * sizeof(value_type)`, which is larger for anything but a small value.
     [[nodiscard]] auto index_bytes() const noexcept -> std::size_t {
         return m_buckets.size() * sizeof(typename bucket_container_type::block);
     }

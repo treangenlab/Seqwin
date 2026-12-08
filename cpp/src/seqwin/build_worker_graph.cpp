@@ -171,12 +171,10 @@ WorkerGraph build_worker_graph(
     graph.n_nodes = node_map.size();
     NodeMap::value_container_type node_entries;
     if (low_memory) {
-        node_entries = std::move(node_map).extract();
-        NodeMap{}.swap(node_map);
+        node_entries = std::move(node_map).extract_and_release();
     }
     // Materialize edges first to reduce peak memory
-    auto edge_entries = std::move(edge_map).extract();
-    EdgeMap{}.swap(edge_map);
+    auto edge_entries = std::move(edge_map).extract_and_release();
     graph.edges = Array<WorkerEdge>(edge_entries.size());
     std::size_t edge_i = 0;
     for (const auto& [key, state] : edge_entries) {
