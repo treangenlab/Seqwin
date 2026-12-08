@@ -1437,6 +1437,11 @@ public:
         return 0 == m_size;
     }
 
+    // Seqwin extension: index of the first element in the last occupied segment.
+    [[nodiscard]] auto last_segment_start() const noexcept -> std::size_t {
+        return empty() ? 0 : (m_size - 1) & ~std::size_t{mask};
+    }
+
     void reserve(std::size_t new_capacity) {
         m_blocks.reserve(calc_num_blocks_for_capacity(new_capacity));
         while (new_capacity > capacity()) {
@@ -1503,13 +1508,18 @@ public:
         destroy_tail(0);
     }
 
-    void shrink_to_fit() {
+    // Seqwin extension: release unused tail segments while retaining segment pointer capacity.
+    void release_unused_segments() {
         auto ba = Allocator(m_blocks.get_allocator());
         auto num_blocks_required = calc_num_blocks_for_capacity(m_size);
         while (m_blocks.size() > num_blocks_required) {
             std::allocator_traits<Allocator>::deallocate(ba, m_blocks.back(), num_elements_in_block);
             m_blocks.pop_back();
         }
+    }
+
+    void shrink_to_fit() {
+        release_unused_segments();
         m_blocks.shrink_to_fit();
     }
 };

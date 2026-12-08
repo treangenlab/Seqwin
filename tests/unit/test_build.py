@@ -168,6 +168,34 @@ def test_low_memory_build_matches_standard(targets_dir, non_targets_dir) -> None
         _assert_graph_outputs_equal(standard, low_memory)
 
 
+def test_raw_kmer_scattering_across_segments(tmp_path: Path) -> None:
+    kmerlen = 7
+    # Two long records exceed the 16 MiB raw segment (2**20 entries) in each worker.
+    n_positions = 2**19 + 16
+    long_sequence = 'A' * (n_positions + kmerlen - 1)
+    assembly_paths = [tmp_path / f'assembly-{i}.fasta' for i in range(2)]
+    for path in assembly_paths:
+        path.write_text(f'>short\nAC\n>first\n{long_sequence}\n>other\nCCCCCCC\n>last\n{long_sequence}\n')
+
+    standard = Graph(assembly_paths, kmerlen, 1, n_cpu=1)
+    parallel = Graph(assembly_paths, kmerlen, 1, n_cpu=2)
+    low_memory = Graph(assembly_paths, kmerlen, 1, n_cpu=2, low_memory=True)
+    _assert_graph_outputs_equal(standard, parallel)
+    _assert_graph_outputs_equal(standard, low_memory)
+    np.testing.assert_array_equal(standard.record_offsets, [0, 4, 8])
+
+    nodes = standard.nodes
+    assert len(nodes) == 2
+    long_node = int(np.argmax(np.diff(nodes.offsets)))
+    start, stop = nodes.offsets[long_node:long_node + 2]
+    occurrences = nodes.kmers[start:stop]
+    assert len(occurrences) == 4 * n_positions
+    positions = np.arange(n_positions, dtype=np.uint32)
+    for record_idx, record_kmers in zip((1, 3, 5, 7), occurrences.reshape(4, n_positions)):
+        np.testing.assert_array_equal(record_kmers['record_idx'], record_idx)
+        np.testing.assert_array_equal(record_kmers['pos'], positions)
+
+
 def test_assembly_nodes_match_kmer_memberships(tmp_path: Path) -> None:
     assembly_paths = [tmp_path / f'assembly-{i}.fasta' for i in range(4)]
     assembly_paths[0].write_text('>r0\nACGTACGTACGTACGT\n>r1\nACGTACGTACGTACGT\n')

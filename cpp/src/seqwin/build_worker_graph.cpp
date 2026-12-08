@@ -2,12 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -22,14 +20,18 @@
 namespace seqwin::internal {
 namespace {
 
-constexpr std::size_t plain_fasta_seq_len_per_byte = 1;
-constexpr std::size_t gz_fasta_seq_len_per_byte = 4;
-constexpr std::size_t map_segment_size = 16 * 1024 * 1024;
+constexpr std::size_t segment_size = 16 * 1024 * 1024;
 
 struct RawKmer {
     std::uint64_t hash;
     Kmer kmer;
 };
+
+using RawKmers = ankerl::unordered_dense::segmented_vector<
+    RawKmer,
+    ankerl::unordered_dense::huge_page_allocator<RawKmer>,
+    segment_size
+>;
 
 using NodeMap = ankerl::unordered_dense::huge_page::segmented_map<
     std::uint64_t, // K-mer hash
@@ -37,7 +39,7 @@ using NodeMap = ankerl::unordered_dense::huge_page::segmented_map<
     ankerl::unordered_dense::hash<std::uint64_t>,
     std::equal_to<std::uint64_t>,
     ankerl::unordered_dense::bucket_type::group_big,
-    map_segment_size
+    segment_size
 >;
 
 using EdgeKey = std::pair<std::uint64_t, std::uint64_t>;
@@ -53,37 +55,8 @@ using EdgeMap = ankerl::unordered_dense::huge_page::segmented_map<
     ankerl::unordered_dense::hash<EdgeKey>,
     std::equal_to<EdgeKey>,
     ankerl::unordered_dense::bucket_type::group_big,
-    map_segment_size
+    segment_size
 >;
-
-/**
- * @brief Estimate total minimizer count in all assemblies.
- * Reserve-only heuristics, not correctness-critical.
- */
-std::size_t estimate_minimizer_count(
-    const std::vector<std::string>& assembly_paths,
-    std::size_t assembly_start,
-    std::size_t assembly_stop,
-    std::size_t windowsize
-) {
-    if (windowsize == std::numeric_limits<std::size_t>::max()) {
-        return 0;
-    }
-    std::size_t est_total_seq_len = 0;
-    for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
-        const auto& assembly_path = assembly_paths[assembly_idx];
-        const std::size_t seq_len_per_byte = is_gzip_fasta(assembly_path)
-            ? gz_fasta_seq_len_per_byte
-            : plain_fasta_seq_len_per_byte;
-        std::error_code ec;
-        const auto file_bytes = std::filesystem::file_size(assembly_path, ec);
-        if (ec) {
-            continue;
-        }
-        est_total_seq_len += static_cast<std::size_t>(file_bytes * seq_len_per_byte);
-    }
-    return (2 * est_total_seq_len) / (windowsize + 1);
-}
 
 } // namespace
 
@@ -96,25 +69,16 @@ WorkerGraph build_worker_graph(
     std::size_t worker_id,
     bool low_memory
 ) {
-    std::vector<RawKmer> raw_kmers;
-    if (!low_memory) {
-        raw_kmers.reserve(estimate_minimizer_count(
-            assembly_paths,
-            assembly_start,
-            assembly_stop,
-            windowsize
-        ));
-    }
-
     WorkerGraph graph;
     graph.record_offsets = Array<std::uint32_t>(assembly_stop - assembly_start + 1);
     graph.record_offsets.front() = 0;
     graph.assembly_start = assembly_start;
     graph.assembly_stop = assembly_stop;
-    std::uint32_t record_idx = 0;
+
+    RawKmers raw_kmers;
     NodeMap node_map;
     EdgeMap edge_map;
-
+    std::uint32_t record_idx = 0;
     for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
         const auto assembly_idx_u32 = static_cast<std::uint32_t>(assembly_idx);
         auto records = read_fasta(assembly_paths[assembly_idx]);
@@ -133,7 +97,7 @@ WorkerGraph build_worker_graph(
             const auto mins = btllib::minimize_sequence(record.sequence, kmerlen, windowsize);
             for (const auto& m : mins) {
                 if (!low_memory) {
-                    raw_kmers.push_back(RawKmer{
+                    raw_kmers.emplace_back(RawKmer{
                         m.out_hash,
                         Kmer{static_cast<std::uint32_t>(m.pos), record_idx}
                     });
@@ -194,30 +158,36 @@ WorkerGraph build_worker_graph(
         graph.nodes = Array<WorkerNode>(graph.n_nodes);
         graph.kmers = Array<Kmer>(graph.n_kmers);
 
-        // Repurpose node_map counts as k-mer offsets,
-        // then use them as write cursors during scattering
+        // Repurpose node_map counts as exclusive end offsets for scattering
         std::size_t offset = 0;
         for (auto& [hash, node_val] : node_map) {
             const std::size_t count = node_val;
             graph.nodes[node_i++] = WorkerNode{hash, offset, count, worker_id};
-            node_val = offset;
             offset += count;
+            node_val = offset;
         }
         if (offset != graph.n_kmers) {
             throw std::logic_error("Node k-mer counts do not sum to graph.n_kmers");
         }
 
-        for (const auto& rk : raw_kmers) {
-            auto node_it = node_map.find(rk.hash);
-            if (node_it == node_map.end()) {
-                throw std::logic_error(
-                    "Standard-mode k-mer scattering found an unknown minimizer hash"
-                );
+        // Backward scattering to preserve occurrence order and release tail segments
+        while (!raw_kmers.empty()) {
+            const std::size_t start = raw_kmers.last_segment_start();
+            for (std::size_t i = raw_kmers.size(); i > start; --i) {
+                const auto& rk = raw_kmers[i - 1];
+                auto node_it = node_map.find(rk.hash);
+                if (node_it == node_map.end()) {
+                    throw std::logic_error(
+                        "Standard-mode k-mer scattering found an unknown minimizer hash"
+                    );
+                }
+                graph.kmers[--node_it->second] = rk.kmer;
             }
-            graph.kmers[node_it->second++] = rk.kmer;
+            raw_kmers.resize(start);
+            raw_kmers.release_unused_segments();
         }
         NodeMap{}.swap(node_map);
-        std::vector<RawKmer>().swap(raw_kmers);
+        RawKmers{}.swap(raw_kmers);
     }
 
     return graph;
