@@ -25,6 +25,16 @@ constexpr std::size_t segment_size = 16 * 1024 * 1024;
 struct RawKmer {
     std::uint64_t hash;
     Kmer kmer;
+
+    RawKmer() noexcept = default;
+
+    RawKmer(
+        std::uint64_t hash_,
+        std::uint32_t pos,
+        std::uint32_t record_idx
+    ) noexcept
+        : hash(hash_), kmer{pos, record_idx}
+    {}
 };
 
 using RawKmers = ankerl::unordered_dense::segmented_vector<
@@ -57,6 +67,23 @@ using EdgeMap = ankerl::unordered_dense::huge_page::segmented_map<
     ankerl::unordered_dense::bucket_type::group_big,
     segment_size
 >;
+
+/**
+ * @brief Consume segmented entries backwards, releasing each
+ * segment immediately after processing its entries.
+ */
+template <typename Entries, typename Consume>
+void consume_segments(Entries& entries, Consume&& consume) {
+    while (!entries.empty()) {
+        const std::size_t start = entries.last_segment_start();
+        for (std::size_t i = entries.size(); i > start; --i) {
+            const auto& entry = entries[i - 1];
+            consume(i - 1, entry);
+        }
+        entries.resize(start);
+        entries.release_unused_segments();
+    }
+}
 
 } // namespace
 
@@ -97,10 +124,9 @@ WorkerGraph build_worker_graph(
             const auto mins = btllib::minimize_sequence(record.sequence, kmerlen, windowsize);
             for (const auto& m : mins) {
                 if (!low_memory) {
-                    raw_kmers.emplace_back(RawKmer{
-                        m.out_hash,
-                        Kmer{static_cast<std::uint32_t>(m.pos), record_idx}
-                    });
+                    raw_kmers.emplace_back(
+                        m.out_hash, static_cast<std::uint32_t>(m.pos), record_idx
+                    );
                 }
                 // Add this minimizer to an existing node, or create a new node
                 auto node_it = node_map.try_emplace(m.out_hash, 0).first;
@@ -137,22 +163,23 @@ WorkerGraph build_worker_graph(
     if (low_memory) {
         node_entries = std::move(node_map).extract_and_release();
     }
+
     // Materialize edges first to reduce peak memory
     auto edge_entries = std::move(edge_map).extract_and_release();
     graph.edges = Array<WorkerEdge>(edge_entries.size());
-    std::size_t edge_i = 0;
-    for (const auto& [key, state] : edge_entries) {
-        graph.edges[edge_i++] = WorkerEdge{key.first, key.second, state.weight};
-    }
+    consume_segments(edge_entries, [&](std::size_t i, const auto& entry) {
+        const auto& [key, state] = entry;
+        graph.edges[i] = WorkerEdge{key.first, key.second, state.weight};
+    });
     EdgeMap::value_container_type{}.swap(edge_entries);
 
     // Materialize nodes
-    std::size_t node_i = 0;
     if (low_memory) {
         graph.nodes_lm = Array<WorkerNodeLM>(graph.n_nodes);
-        for (const auto& [hash, count] : node_entries) {
-            graph.nodes_lm[node_i++] = WorkerNodeLM{hash, count, worker_id};
-        }
+        consume_segments(node_entries, [&](std::size_t i, const auto& entry) {
+            const auto& [hash, count] = entry;
+            graph.nodes_lm[i] = WorkerNodeLM{hash, count, worker_id};
+        });
         NodeMap::value_container_type{}.swap(node_entries);
     } else {
         graph.nodes = Array<WorkerNode>(graph.n_nodes);
@@ -160,9 +187,10 @@ WorkerGraph build_worker_graph(
 
         // Repurpose node_map counts as exclusive end offsets for scattering
         std::size_t offset = 0;
+        std::size_t i = 0;
         for (auto& [hash, node_val] : node_map) {
             const std::size_t count = node_val;
-            graph.nodes[node_i++] = WorkerNode{hash, offset, count, worker_id};
+            graph.nodes[i++] = WorkerNode{hash, offset, count, worker_id};
             offset += count;
             node_val = offset;
         }
@@ -171,21 +199,15 @@ WorkerGraph build_worker_graph(
         }
 
         // Backward scattering to preserve occurrence order and release tail segments
-        while (!raw_kmers.empty()) {
-            const std::size_t start = raw_kmers.last_segment_start();
-            for (std::size_t i = raw_kmers.size(); i > start; --i) {
-                const auto& rk = raw_kmers[i - 1];
-                auto node_it = node_map.find(rk.hash);
-                if (node_it == node_map.end()) {
-                    throw std::logic_error(
-                        "Standard-mode k-mer scattering found an unknown minimizer hash"
-                    );
-                }
-                graph.kmers[--node_it->second] = rk.kmer;
+        consume_segments(raw_kmers, [&](std::size_t, const RawKmer& rk) {
+            auto node_it = node_map.find(rk.hash);
+            if (node_it == node_map.end()) {
+                throw std::logic_error(
+                    "Standard-mode k-mer scattering found an unknown minimizer hash"
+                );
             }
-            raw_kmers.resize(start);
-            raw_kmers.release_unused_segments();
-        }
+            graph.kmers[--node_it->second] = rk.kmer;
+        });
         NodeMap{}.swap(node_map);
         RawKmers{}.swap(raw_kmers);
     }

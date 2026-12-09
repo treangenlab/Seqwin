@@ -125,11 +125,14 @@ def test_multi_worker_record_offsets_and_global_record_indices(tmp_path: Path) -
 def test_build_empty_record_offsets(tmp_path: Path) -> None:
     empty_assembly = tmp_path / 'empty.fasta'
     empty_assembly.write_text('')
+    short_assembly = tmp_path / 'short.fasta'
+    short_assembly.write_text('>short\nAC\n')
 
     for assembly_paths, expected_offsets in (
         ([], np.array([0], dtype=np.uint32)),
         ([empty_assembly], np.array([0, 0], dtype=np.uint32)),
         ([empty_assembly] * 3, np.zeros(4, dtype=np.uint32)),
+        ([empty_assembly, short_assembly], np.array([0, 0, 1], dtype=np.uint32)),
     ):
         for low_memory in (False, True):
             graph = Graph(
@@ -141,6 +144,7 @@ def test_build_empty_record_offsets(tmp_path: Path) -> None:
             )
             assert len(graph.nodes) == 0
             assert len(graph.nodes.kmers) == 0
+            assert len(graph.edges) == 0
             _assert_node_ranges(graph.nodes.kmers, graph.nodes.offsets, graph.nodes.prevalences, graph.nodes.hashes)
             np.testing.assert_array_equal(graph.nodes.offsets, [0])
             assert len(graph.assembly_nodes) == 0
@@ -168,32 +172,60 @@ def test_low_memory_build_matches_standard(targets_dir, non_targets_dir) -> None
         _assert_graph_outputs_equal(standard, low_memory)
 
 
-def test_raw_kmer_scattering_across_segments(tmp_path: Path) -> None:
-    kmerlen = 7
-    # Two long records exceed the 16 MiB raw segment (2**20 entries) in each worker.
-    n_positions = 2**19 + 16
-    long_sequence = 'A' * (n_positions + kmerlen - 1)
-    assembly_paths = [tmp_path / f'assembly-{i}.fasta' for i in range(2)]
-    for path in assembly_paths:
-        path.write_text(f'>short\nAC\n>first\n{long_sequence}\n>other\nCCCCCCC\n>last\n{long_sequence}\n')
+def test_worker_graph_materialization_across_segments(tmp_path: Path) -> None:
+    kmerlen = 31
+    # On 64-bit builds, a segment holds 2**20 node entries or 2**19 edge entries.
+    n_positions = 2**20 + 32
+    # Share minimizers on both sides of the raw k-mer segment
+    # boundary to exercise backward scattering across segments.
+    n_shared = 64
+    bases = np.frombuffer(b'ACGT', dtype='S1')
+    sequence = np.random.default_rng(0).choice(bases, n_positions + kmerlen - 1).tobytes().decode()
+    shared = sequence[-(n_shared + kmerlen - 1):]
+    first, second = (tmp_path / f'assembly-{i}.fasta' for i in range(2))
+    first.write_text(f'>short\nAC\n>long\n{sequence}\n')
+    second.write_text(f'>shared-first\n{shared}\n>shared-last\n{shared}\n')
 
-    standard = Graph(assembly_paths, kmerlen, 1, n_cpu=1)
-    parallel = Graph(assembly_paths, kmerlen, 1, n_cpu=2)
-    low_memory = Graph(assembly_paths, kmerlen, 1, n_cpu=2, low_memory=True)
-    _assert_graph_outputs_equal(standard, parallel)
-    _assert_graph_outputs_equal(standard, low_memory)
-    np.testing.assert_array_equal(standard.record_offsets, [0, 4, 8])
-
+    standard = Graph([first, second], kmerlen, 1, n_cpu=1)
+    # The second assembly adds only occurrences of existing k-mers and edges, so
+    # these unique counts also hold for the first worker with two workers.
     nodes = standard.nodes
-    assert len(nodes) == 2
-    long_node = int(np.argmax(np.diff(nodes.offsets)))
-    start, stop = nodes.offsets[long_node:long_node + 2]
-    occurrences = nodes.kmers[start:stop]
-    assert len(occurrences) == 4 * n_positions
-    positions = np.arange(n_positions, dtype=np.uint32)
-    for record_idx, record_kmers in zip((1, 3, 5, 7), occurrences.reshape(4, n_positions)):
-        np.testing.assert_array_equal(record_kmers['record_idx'], record_idx)
-        np.testing.assert_array_equal(record_kmers['pos'], positions)
+    assert len(nodes) == n_positions
+    assert len(standard.edges) == n_positions - 1
+    assert np.all(nodes.hashes[:-1] < nodes.hashes[1:])
+    np.testing.assert_array_equal(standard.record_offsets, [0, 2, 4])
+
+    starts = nodes.offsets[:-1]
+    long_kmers = nodes.kmers[starts]
+    np.testing.assert_array_equal(long_kmers['record_idx'], 1)
+    nodes_by_pos = np.argsort(long_kmers['pos'])
+    np.testing.assert_array_equal(long_kmers['pos'][nodes_by_pos], np.arange(n_positions))
+    shared_nodes = nodes_by_pos[-n_shared:]
+    counts = np.ones(n_positions, dtype=np.uintp)
+    counts[shared_nodes] = 3
+    assert nodes.offsets[0] == 0
+    assert nodes.offsets[-1] == len(nodes.kmers)
+    np.testing.assert_array_equal(np.diff(nodes.offsets), counts)
+    counts[shared_nodes] = 2
+    np.testing.assert_array_equal(nodes.prevalences, counts)
+    for offset, record_idx in enumerate((2, 3), start=1):
+        kmers = nodes.kmers[starts[shared_nodes] + offset]
+        np.testing.assert_array_equal(kmers['record_idx'], record_idx)
+        np.testing.assert_array_equal(kmers['pos'], np.arange(n_shared))
+
+    u = np.minimum(nodes_by_pos[:-1], nodes_by_pos[1:])
+    v = np.maximum(nodes_by_pos[:-1], nodes_by_pos[1:])
+    weights = np.ones(n_positions - 1, dtype=np.uintp)
+    weights[-(n_shared - 1):] = 2
+    order = np.lexsort((v, u, 2 - weights))
+    for name, expected in (('first', u), ('second', v), ('weight', weights)):
+        np.testing.assert_array_equal(standard.edges[name], expected[order])
+
+    expected_arrays = _arrays(standard)
+    for n_cpu, low_memory in ((2, False), (1, True), (2, True)):
+        actual = Graph([first, second], kmerlen, 1, n_cpu=n_cpu, low_memory=low_memory)
+        for name, array in _arrays(actual).items():
+            np.testing.assert_array_equal(array, expected_arrays[name], err_msg=name)
 
 
 def test_assembly_nodes_match_kmer_memberships(tmp_path: Path) -> None:
