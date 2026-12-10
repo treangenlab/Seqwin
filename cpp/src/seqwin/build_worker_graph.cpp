@@ -160,23 +160,11 @@ WorkerGraph build_worker_graph(
         graph.record_offsets[assembly_idx - assembly_start + 1] = record_idx;
     }
 
-    // For low-memory mode, release node_map buckets immediately
-    // For standard mode, release after k-mer scattering
-    NodeMap::value_container_type node_entries;
     graph.n_nodes = node_map.size();
-    if (low_memory) {
-        node_entries = std::move(node_map).extract_and_release();
-    }
-
-    // Materialize edges first to reduce peak memory
+    // Release edge_map buckets first to reduce peak memory
     auto edge_entries = std::move(edge_map).extract_and_release();
-    graph.edges = Array<WorkerEdge>(edge_entries.size());
-    consume_segments(edge_entries, [&](std::size_t i, const auto& entry) {
-        const auto& [key, state] = entry;
-        graph.edges[i] = WorkerEdge{key.first, key.second, state.weight};
-    });
 
-    // K-mer scattering for standard mode
+    // Materialize k-mers in standard mode before releasing node_map buckets
     if (!low_memory) {
         // Repurpose node_map counts as exclusive end offsets for scattering
         std::size_t offset = 0;
@@ -199,10 +187,10 @@ WorkerGraph build_worker_graph(
             }
             graph.kmers[--node_it->second] = rk.kmer;
         });
-        node_entries = std::move(node_map).extract_and_release();
     }
+    auto node_entries = std::move(node_map).extract_and_release();
 
-    // Materialize nodes after releasing map buckets
+    // Materialize nodes and edges after releasing both bucket indexes
     if (low_memory) {
         graph.nodes_lm = Array<WorkerNodeLM>(graph.n_nodes);
         consume_segments(node_entries, [&](std::size_t i, const auto& entry) {
@@ -219,6 +207,11 @@ WorkerGraph build_worker_graph(
             next_offset = offset;
         });
     }
+    graph.edges = Array<WorkerEdge>(edge_entries.size());
+    consume_segments(edge_entries, [&](std::size_t i, const auto& entry) {
+        const auto& [key, state] = entry;
+        graph.edges[i] = WorkerEdge{key.first, key.second, state.weight};
+    });
 
     return graph;
 }
