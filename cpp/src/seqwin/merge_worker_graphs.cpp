@@ -94,19 +94,17 @@ Array<std::uint32_t> merge_record_offsets(
 /**
  * @brief Concatenate worker-local graph arrays in worker order.
  *
- * Worker-local arrays are released as they are consumed.
+ * The materializer consumes each worker's entries and releases their segments.
  */
-template <typename T>
+template <typename T, typename Entries, typename Materialize>
 Array<T> concat_worker_arrays(
     Array<WorkerGraph>& graphs,
-    Array<T> WorkerGraph::* member,
-    ThreadPool& pool
+    Entries WorkerGraph::* member,
+    ThreadPool& pool,
+    Materialize&& materialize
 ) {
     if (graphs.empty()) {
         return {};
-    }
-    if (graphs.size() == 1) {
-        return std::move(graphs[0].*member);
     }
 
     Array<std::size_t> offsets(graphs.size() + 1);
@@ -116,17 +114,17 @@ Array<T> concat_worker_arrays(
     }
     Array<T> out(offsets.back());
 
-    pool.parallel_for(graphs.size(), [&](std::size_t i) {
-        auto& local = graphs[i].*member;
-        const auto local_size = local.size();
-        if (local_size != 0) {
-            std::copy(
-                local.begin(),
-                local.end(),
-                out.begin() + static_cast<std::ptrdiff_t>(offsets[i])
+    pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
+        auto& graph = graphs[worker_id];
+        auto& entries = graph.*member;
+        if (!entries.empty()) {
+            materialize(
+                graph,
+                entries,
+                out.data() + offsets[worker_id],
+                worker_id
             );
         }
-        local.reset();
     });
 
     return out;
@@ -491,17 +489,49 @@ KmerMaps merge_worker_graphs(
     Array<WorkerNodeLM> worker_nodes_lm;
     Array<NodeChunk> chunks;
     if (low_memory) {
-        worker_nodes_lm = concat_worker_arrays(graphs, &WorkerGraph::nodes_lm, pool);
+        worker_nodes_lm = concat_worker_arrays<WorkerNodeLM>(
+            graphs,
+            &WorkerGraph::nodes,
+            pool,
+            [](auto&, auto& entries, WorkerNodeLM* out, std::size_t worker_id) {
+                consume_segments(entries, [&](std::size_t i, const auto& entry) {
+                    const auto& [hash, count] = entry;
+                    out[i] = WorkerNodeLM{hash, count, worker_id};
+                });
+            }
+        );
         chunks = prepare_node_chunks(worker_nodes_lm, graph.nodes, graphs.size(), pool);
     } else {
-        worker_nodes = concat_worker_arrays(graphs, &WorkerGraph::nodes, pool);
+        worker_nodes = concat_worker_arrays<WorkerNode>(
+            graphs,
+            &WorkerGraph::nodes,
+            pool,
+            [](const auto& graph, auto& entries, WorkerNode* out, std::size_t worker_id) {
+                std::size_t next_offset = graph.n_kmers;
+                consume_segments(entries, [&](std::size_t i, const auto& entry) {
+                    const auto& [hash, offset] = entry;
+                    out[i] = WorkerNode{hash, offset, next_offset - offset, worker_id};
+                    next_offset = offset;
+                });
+            }
+        );
         chunks = prepare_node_chunks(worker_nodes, graph.nodes, graphs.size(), pool);
     }
     log_python(LogLevel::DEBUG, "- Found ", graph.nodes.size(), " unique nodes");
 
     // Edges are merged before nodes to reduce peak memory
     log_python(LogLevel::DEBUG, "- Merging worker edges...");
-    auto worker_edges = concat_worker_arrays(graphs, &WorkerGraph::edges, pool);
+    auto worker_edges = concat_worker_arrays<WorkerEdge>(
+        graphs,
+        &WorkerGraph::edges,
+        pool,
+        [](auto&, auto& entries, WorkerEdge* out, std::size_t) {
+            consume_segments(entries, [&](std::size_t i, const auto& entry) {
+                const auto& [key, state] = entry;
+                out[i] = WorkerEdge{key.first, key.second, state.weight};
+            });
+        }
+    );
     graph.edges = merge_edges(worker_edges, graph.nodes.hashes, pool);
     log_python(LogLevel::DEBUG, "- Found ", graph.edges.size(), " unique edges");
 

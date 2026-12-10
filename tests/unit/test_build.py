@@ -163,30 +163,31 @@ def test_low_memory_build_matches_standard(tmp_path, targets_dir, non_targets_di
         targets_dir / 'target-2.fasta',
         non_targets_dir / 'non-target-1.fasta',
         non_targets_dir / 'non-target-2.fasta',
+        empty_assembly,
     ]
     standard = Graph(
         assembly_paths, kmerlen=7, windowsize=10, n_cpu=1, low_memory=False,
     )
 
-    for n_cpu in (1, 2, 99):
-        low_memory = Graph(
-            assembly_paths, kmerlen=7, windowsize=10, n_cpu=n_cpu, low_memory=True,
+    for n_cpu, low_memory in ((2, False), (99, False), (1, True), (2, True), (99, True)):
+        actual = Graph(
+            assembly_paths, kmerlen=7, windowsize=10, n_cpu=n_cpu, low_memory=low_memory,
         )
-        _assert_graph_outputs_equal(standard, low_memory)
+        _assert_graph_outputs_equal(standard, actual)
 
 
 def test_worker_graph_materialization_across_segments(tmp_path: Path) -> None:
     kmerlen = 31
     # On 64-bit builds, a segment holds 2**20 node entries or 2**19 edge entries.
     n_positions = 2**20 + 32
-    # Share minimizers on both sides of the raw k-mer segment
-    # boundary to exercise backward scattering across segments.
+    # Repeat minimizers from both sides of the node entry boundary within
+    # the first worker to exercise scattering and count reconstruction.
     n_shared = 64
     bases = np.frombuffer(b'ACGT', dtype='S1')
     sequence = np.random.default_rng(0).choice(bases, n_positions + kmerlen - 1).tobytes().decode()
     shared = sequence[-(n_shared + kmerlen - 1):]
     first, second = (tmp_path / f'assembly-{i}.fasta' for i in range(2))
-    first.write_text(f'>short\nAC\n>long\n{sequence}\n')
+    first.write_text(f'>short\nAC\n>long\n{sequence}\n>shared-local\n{shared}\n')
     second.write_text(f'>shared-first\n{shared}\n>shared-last\n{shared}\n')
 
     standard = Graph([first, second], kmerlen, 1, n_cpu=1)
@@ -196,7 +197,7 @@ def test_worker_graph_materialization_across_segments(tmp_path: Path) -> None:
     assert len(nodes) == n_positions
     assert len(standard.edges) == n_positions - 1
     assert np.all(nodes.hashes[:-1] < nodes.hashes[1:])
-    np.testing.assert_array_equal(standard.record_offsets, [0, 2, 4])
+    np.testing.assert_array_equal(standard.record_offsets, [0, 3, 5])
 
     starts = nodes.offsets[:-1]
     long_kmers = nodes.kmers[starts]
@@ -205,13 +206,13 @@ def test_worker_graph_materialization_across_segments(tmp_path: Path) -> None:
     np.testing.assert_array_equal(long_kmers['pos'][nodes_by_pos], np.arange(n_positions))
     shared_nodes = nodes_by_pos[-n_shared:]
     counts = np.ones(n_positions, dtype=np.uintp)
-    counts[shared_nodes] = 3
+    counts[shared_nodes] = 4
     assert nodes.offsets[0] == 0
     assert nodes.offsets[-1] == len(nodes.kmers)
     np.testing.assert_array_equal(np.diff(nodes.offsets), counts)
     counts[shared_nodes] = 2
     np.testing.assert_array_equal(nodes.prevalences, counts)
-    for offset, record_idx in enumerate((2, 3), start=1):
+    for offset, record_idx in enumerate((2, 3, 4), start=1):
         kmers = nodes.kmers[starts[shared_nodes] + offset]
         np.testing.assert_array_equal(kmers['record_idx'], record_idx)
         np.testing.assert_array_equal(kmers['pos'], np.arange(n_shared))

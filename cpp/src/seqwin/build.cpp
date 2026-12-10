@@ -223,11 +223,9 @@ Graph build(
             windowsize,
             start,
             stop,
-            worker_id,
             low_memory
         );
     });
-    // Release retained allocator pages of destroyed worker maps
     internal::trim_heap();
     for (std::size_t worker_id = 0; worker_id < graphs.size(); ++worker_id) {
         const auto& worker_graph = graphs[worker_id];

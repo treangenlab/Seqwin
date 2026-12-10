@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -19,8 +18,6 @@
 
 namespace seqwin::internal {
 namespace {
-
-constexpr std::size_t segment_size = 16 * 1024 * 1024;
 
 struct RawKmer {
     std::uint64_t hash;
@@ -43,51 +40,6 @@ using RawKmers = ankerl::unordered_dense::segmented_vector<
     segment_size
 >;
 
-using NodeMap = ankerl::unordered_dense::huge_page::segmented_map<
-    std::uint64_t, // K-mer hash
-    std::size_t, // Occurrence count
-    ankerl::unordered_dense::hash<std::uint64_t>,
-    std::equal_to<std::uint64_t>,
-    ankerl::unordered_dense::bucket_type::group_big,
-    segment_size
->;
-
-using EdgeKey = std::pair<std::uint64_t, std::uint64_t>;
-
-struct EdgeState {
-    std::uint32_t weight = 0;
-    std::uint32_t last_seen_assembly = std::numeric_limits<std::uint32_t>::max();
-};
-
-using EdgeMap = ankerl::unordered_dense::huge_page::segmented_map<
-    EdgeKey,
-    EdgeState,
-    ankerl::unordered_dense::hash<EdgeKey>,
-    std::equal_to<EdgeKey>,
-    ankerl::unordered_dense::bucket_type::group_big,
-    segment_size
->;
-
-/**
- * @brief Consume segmented entries backwards, releasing each
- * segment immediately after processing its entries.
- */
-template <typename T, typename Allocator, std::size_t SegmentSize, typename Consume>
-void consume_segments(
-    ankerl::unordered_dense::segmented_vector<T, Allocator, SegmentSize>& entries,
-    Consume&& consume
-) {
-    while (!entries.empty()) {
-        const auto [data, count] = entries.last_segment();
-        const std::size_t start = entries.size() - count;
-        for (std::size_t i = count; i > 0; --i) {
-            consume(start + i - 1, data[i - 1]);
-        }
-        entries.resize(start);
-        entries.release_unused_segments();
-    }
-}
-
 } // namespace
 
 WorkerGraph build_worker_graph(
@@ -96,7 +48,6 @@ WorkerGraph build_worker_graph(
     std::size_t windowsize,
     std::size_t assembly_start,
     std::size_t assembly_stop,
-    std::size_t worker_id,
     bool low_memory
 ) {
     WorkerGraph graph;
@@ -159,10 +110,9 @@ WorkerGraph build_worker_graph(
         }
         graph.record_offsets[assembly_idx - assembly_start + 1] = record_idx;
     }
-
     graph.n_nodes = node_map.size();
     // Release edge_map buckets first to reduce peak memory
-    auto edge_entries = std::move(edge_map).extract_and_release();
+    graph.edges = std::move(edge_map).extract_and_release();
 
     // Materialize k-mers in standard mode before releasing node_map buckets
     if (!low_memory) {
@@ -188,30 +138,7 @@ WorkerGraph build_worker_graph(
             graph.kmers[--node_it->second] = rk.kmer;
         });
     }
-    auto node_entries = std::move(node_map).extract_and_release();
-
-    // Materialize nodes and edges after releasing both bucket indexes
-    if (low_memory) {
-        graph.nodes_lm = Array<WorkerNodeLM>(graph.n_nodes);
-        consume_segments(node_entries, [&](std::size_t i, const auto& entry) {
-            const auto& [hash, count] = entry;
-            graph.nodes_lm[i] = WorkerNodeLM{hash, count, worker_id};
-        });
-    } else {
-        // After k-mer scattering, node_entries stores the starting offset for each node
-        graph.nodes = Array<WorkerNode>(graph.n_nodes);
-        std::size_t next_offset = graph.n_kmers;
-        consume_segments(node_entries, [&](std::size_t i, const auto& entry) {
-            const auto& [hash, offset] = entry;
-            graph.nodes[i] = WorkerNode{hash, offset, next_offset - offset, worker_id};
-            next_offset = offset;
-        });
-    }
-    graph.edges = Array<WorkerEdge>(edge_entries.size());
-    consume_segments(edge_entries, [&](std::size_t i, const auto& entry) {
-        const auto& [key, state] = entry;
-        graph.edges[i] = WorkerEdge{key.first, key.second, state.weight};
-    });
+    graph.nodes = std::move(node_map).extract_and_release();
 
     return graph;
 }
