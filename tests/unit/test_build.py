@@ -154,8 +154,11 @@ def test_build_empty_record_offsets(tmp_path: Path) -> None:
             assert np.array_equal(graph.record_offsets, expected_offsets)
 
 
-def test_low_memory_build_matches_standard(targets_dir, non_targets_dir) -> None:
+def test_low_memory_build_matches_standard(tmp_path, targets_dir, non_targets_dir) -> None:
+    empty_assembly = tmp_path / 'empty.fasta'
+    empty_assembly.write_text('')
     assembly_paths = [
+        empty_assembly,
         targets_dir / 'target-1.fasta',
         targets_dir / 'target-2.fasta',
         non_targets_dir / 'non-target-1.fasta',

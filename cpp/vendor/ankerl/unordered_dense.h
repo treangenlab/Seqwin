@@ -1437,9 +1437,14 @@ public:
         return 0 == m_size;
     }
 
-    // Seqwin extension: index of the first element in the last occupied segment.
-    [[nodiscard]] auto last_segment_start() const noexcept -> std::size_t {
-        return empty() ? 0 : (m_size - 1) & ~std::size_t{mask};
+    // Seqwin extension: contiguous view of the last occupied segment.
+    // Only the returned count of elements is live. Use the view while those elements remain at these addresses.
+    [[nodiscard]] auto last_segment() const noexcept -> std::pair<T const*, std::size_t> {
+        if (empty()) {
+            return {nullptr, 0};
+        }
+        auto const start = (m_size - 1) & ~std::size_t{mask};
+        return {std::addressof((*this)[start]), m_size - start};
     }
 
     void reserve(std::size_t new_capacity) {
@@ -3159,7 +3164,7 @@ private:
         return true;
     }
 
-    // Into an index just allocated, so already empty.
+    // Into an empty index.
     ANKERL_UNORDERED_DENSE_NOINLINE void fill_buckets_from_values() {
         static_assert(!is_view_v, "map_view and set_view are read only");
         // Walked with an iterator rather than indexed with m_values[i], which is not a style
@@ -3199,9 +3204,7 @@ private:
         // and the scratch it needs is faulted in fresh every time at about a microsecond a page. Not
         // kept; the measurement is in notes/index-design.md, "The rehash loop pipelined".
         //
-        // The index is counted in value_idx_type and never in the container's size, for the reason
-        // spelled out in replace(): max_size() is exactly what value_idx_type can hold, so a
-        // container of precisely that many has a size that is not representable in it.
+        // The loop counts in std::size_t because max_size() can be one past the largest value_idx_type.
         constexpr auto ahead = pipeline_depth;
         auto* const groups = m_buckets.data();
         auto const mask = m_group_mask;
@@ -4384,21 +4387,45 @@ public:
         return values;
     }
 
-    // nonstandard API:
-    // Discards the internally held container and replaces it with the one passed. Erases non-unique elements.
-    auto replace(value_container_type&& container) {
+private:
+    template <bool Unique>
+    void replace_values(value_container_type&& container) {
         if (ANKERL_UNORDERED_DENSE_UNLIKELY(container.size() > max_size()))
             ANKERL_UNORDERED_DENSE_UNLIKELY_ATTR {
                 on_error_too_many_elements();
             }
-        auto shifts = calc_shifts_for_size(container.size());
-        if (0 == bucket_count() || shifts < m_shifts || container.get_allocator() != m_values.get_allocator()) {
+        auto const shifts = calc_shifts_for_size(container.size());
+        auto const needs_buckets = m_buckets.empty() || shifts < m_shifts ||
+                                   container.get_allocator() != m_values.get_allocator();
+        if (needs_buckets) {
             allocate_buckets_from_shift(shifts);
         }
-        clear_buckets();
 
-        m_values = std::move(container);
+        auto const adopt_and_build = [&] {
+            if (!needs_buckets) {
+                clear_buckets();
+            }
+            m_values = std::move(container);
+            if constexpr (Unique) {
+                fill_buckets_from_values();
+            } else {
+                fill_buckets_and_deduplicate();
+            }
+        };
+        if constexpr (ANKERL_UNORDERED_DENSE_HAS_EXCEPTIONS()) {
+            try {
+                adopt_and_build();
+            } catch (...) {
+                // Adoption or index construction can leave values without a complete index.
+                reset_to_empty();
+                throw;
+            }
+        } else {
+            adopt_and_build();
+        }
+    }
 
+    void fill_buckets_and_deduplicate() {
         // can't use fill_buckets_from_values() because container elements might not be unique
         //
         // Counted in std::size_t rather than in value_idx_type. max_size() is exactly the number
@@ -4474,6 +4501,19 @@ public:
                 ++value_idx;
             }
         }
+    }
+
+public:
+    // nonstandard API:
+    // Discards the internally held container and replaces it with the one passed. Erases non-unique elements.
+    auto replace(value_container_type&& container) {
+        replace_values<false>(std::move(container));
+    }
+
+    // Seqwin extension: replaces the values and builds the index without deduplication.
+    // All supplied keys must be unique under the table's key equality relation.
+    auto replace_unique(value_container_type&& container) {
+        replace_values<true>(std::move(container));
     }
 
     template <class M, typename Q = T, std::enable_if_t<is_map_v<Q>, bool> = true>

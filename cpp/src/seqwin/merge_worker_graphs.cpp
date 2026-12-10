@@ -338,7 +338,10 @@ KmerMaps merge_nodes_lm(
 
     // Adopt the populated dense arrays and build bucket metadata
     pool.parallel_for(n_workers, [&](std::size_t worker_id) {
-        kmer_maps[worker_id].replace(std::move(map_entries[worker_id]));
+        auto& entries = map_entries[worker_id];
+        if (!entries.empty()) {
+            kmer_maps[worker_id].replace_unique(std::move(entries));
+        }
     });
     return kmer_maps;
 }

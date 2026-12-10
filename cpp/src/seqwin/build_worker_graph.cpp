@@ -72,13 +72,16 @@ using EdgeMap = ankerl::unordered_dense::huge_page::segmented_map<
  * @brief Consume segmented entries backwards, releasing each
  * segment immediately after processing its entries.
  */
-template <typename Entries, typename Consume>
-void consume_segments(Entries& entries, Consume&& consume) {
+template <typename T, typename Allocator, std::size_t SegmentSize, typename Consume>
+void consume_segments(
+    ankerl::unordered_dense::segmented_vector<T, Allocator, SegmentSize>& entries,
+    Consume&& consume
+) {
     while (!entries.empty()) {
-        const std::size_t start = entries.last_segment_start();
-        for (std::size_t i = entries.size(); i > start; --i) {
-            const auto& entry = entries[i - 1];
-            consume(i - 1, entry);
+        const auto [data, count] = entries.last_segment();
+        const std::size_t start = entries.size() - count;
+        for (std::size_t i = count; i > 0; --i) {
+            consume(start + i - 1, data[i - 1]);
         }
         entries.resize(start);
         entries.release_unused_segments();
@@ -157,9 +160,10 @@ WorkerGraph build_worker_graph(
         graph.record_offsets[assembly_idx - assembly_start + 1] = record_idx;
     }
 
-    // Release node_map buckets for low-memory mode
-    graph.n_nodes = node_map.size();
+    // For low-memory mode, release node_map buckets immediately
+    // For standard mode, release after k-mer scattering
     NodeMap::value_container_type node_entries;
+    graph.n_nodes = node_map.size();
     if (low_memory) {
         node_entries = std::move(node_map).extract_and_release();
     }
@@ -171,34 +175,21 @@ WorkerGraph build_worker_graph(
         const auto& [key, state] = entry;
         graph.edges[i] = WorkerEdge{key.first, key.second, state.weight};
     });
-    EdgeMap::value_container_type{}.swap(edge_entries);
 
-    // Materialize nodes
-    if (low_memory) {
-        graph.nodes_lm = Array<WorkerNodeLM>(graph.n_nodes);
-        consume_segments(node_entries, [&](std::size_t i, const auto& entry) {
-            const auto& [hash, count] = entry;
-            graph.nodes_lm[i] = WorkerNodeLM{hash, count, worker_id};
-        });
-        NodeMap::value_container_type{}.swap(node_entries);
-    } else {
-        graph.nodes = Array<WorkerNode>(graph.n_nodes);
-        graph.kmers = Array<Kmer>(graph.n_kmers);
-
+    // K-mer scattering for standard mode
+    if (!low_memory) {
         // Repurpose node_map counts as exclusive end offsets for scattering
         std::size_t offset = 0;
-        std::size_t i = 0;
-        for (auto& [hash, node_val] : node_map) {
-            const std::size_t count = node_val;
-            graph.nodes[i++] = WorkerNode{hash, offset, count, worker_id};
-            offset += count;
-            node_val = offset;
+        for (auto& entry : node_map) {
+            offset += entry.second;
+            entry.second = offset;
         }
         if (offset != graph.n_kmers) {
             throw std::logic_error("Node k-mer counts do not sum to graph.n_kmers");
         }
 
         // Backward scattering to preserve occurrence order and release tail segments
+        graph.kmers = Array<Kmer>(graph.n_kmers);
         consume_segments(raw_kmers, [&](std::size_t, const RawKmer& rk) {
             auto node_it = node_map.find(rk.hash);
             if (node_it == node_map.end()) {
@@ -208,8 +199,25 @@ WorkerGraph build_worker_graph(
             }
             graph.kmers[--node_it->second] = rk.kmer;
         });
-        NodeMap{}.swap(node_map);
-        RawKmers{}.swap(raw_kmers);
+        node_entries = std::move(node_map).extract_and_release();
+    }
+
+    // Materialize nodes after releasing map buckets
+    if (low_memory) {
+        graph.nodes_lm = Array<WorkerNodeLM>(graph.n_nodes);
+        consume_segments(node_entries, [&](std::size_t i, const auto& entry) {
+            const auto& [hash, count] = entry;
+            graph.nodes_lm[i] = WorkerNodeLM{hash, count, worker_id};
+        });
+    } else {
+        // After k-mer scattering, node_entries stores the starting offset for each node
+        graph.nodes = Array<WorkerNode>(graph.n_nodes);
+        std::size_t next_offset = graph.n_kmers;
+        consume_segments(node_entries, [&](std::size_t i, const auto& entry) {
+            const auto& [hash, offset] = entry;
+            graph.nodes[i] = WorkerNode{hash, offset, next_offset - offset, worker_id};
+            next_offset = offset;
+        });
     }
 
     return graph;
