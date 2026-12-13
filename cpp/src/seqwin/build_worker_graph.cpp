@@ -19,6 +19,9 @@
 namespace seqwin::internal {
 namespace {
 
+/**
+ * @brief Temporary k-mer before grouping by node.
+ */
 struct RawKmer {
     std::uint64_t hash;
     Kmer kmer;
@@ -34,6 +37,9 @@ struct RawKmer {
     {}
 };
 
+/**
+ * @brief Segmented buffer of k-mers in input order.
+ */
 using RawKmers = ankerl::unordered_dense::segmented_vector<
     RawKmer,
     ankerl::unordered_dense::huge_page_allocator<RawKmer>,
@@ -56,6 +62,7 @@ WorkerGraph build_worker_graph(
     graph.assembly_start = assembly_start;
     graph.assembly_stop = assembly_stop;
 
+    // Accumulate the worker-local graph
     RawKmers raw_kmers;
     NodeMap node_map;
     EdgeMap edge_map;
@@ -74,7 +81,7 @@ WorkerGraph build_worker_graph(
                     record.id + " in assembly " + assembly_paths[assembly_idx]);
             }
 
-            // Generate minimizers for the current record
+            // Compute k-mers for the current record
             const auto mins = btllib::minimize_sequence(record.sequence, kmerlen, windowsize);
             for (const auto& m : mins) {
                 if (!low_memory) {
@@ -82,18 +89,18 @@ WorkerGraph build_worker_graph(
                         m.out_hash, static_cast<std::uint32_t>(m.pos), record_idx
                     );
                 }
-                // Add this minimizer to an existing node, or create a new node
+                // Count k-mers by hash
                 auto node_it = node_map.try_emplace(m.out_hash, 0).first;
                 ++node_it->second;
                 ++graph.n_kmers;
             }
             ++record_idx;
 
-            // Current record is too short for an edge
+            // At least two k-mers are required to form an edge
             if (mins.size() < 2) {
                 continue;
             }
-            // Add undirected edges
+            // Add undirected edges between consecutive k-mers
             for (std::size_t i = 0; i + 1 < mins.size(); ++i) {
                 auto u = mins[i].out_hash;
                 auto v = mins[i + 1].out_hash;
@@ -102,6 +109,7 @@ WorkerGraph build_worker_graph(
                 }
                 const EdgeKey key{u, v};
                 auto edge_it = edge_map.try_emplace(key).first;
+                // Count each edge at most once per assembly
                 if (edge_it->second.last_seen_assembly != assembly_idx_u32) {
                     ++edge_it->second.weight;
                     edge_it->second.last_seen_assembly = assembly_idx_u32;
@@ -126,7 +134,7 @@ WorkerGraph build_worker_graph(
             throw std::logic_error("Node k-mer counts do not sum to graph.n_kmers");
         }
 
-        // Backward scattering to preserve occurrence order and release tail segments
+        // Backward scattering to preserve k-mer order and release tail segments
         graph.kmers = Array<Kmer>(graph.n_kmers);
         consume_segments(raw_kmers, [&](std::size_t, const RawKmer& rk) {
             auto node_it = node_map.find(rk.hash);
@@ -138,6 +146,7 @@ WorkerGraph build_worker_graph(
             graph.kmers[--node_it->second] = rk.kmer;
         });
     }
+    // node_map stores starting offsets in standard mode and counts in low-memory mode
     graph.nodes = std::move(node_map).extract_and_release();
 
     return graph;

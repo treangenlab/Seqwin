@@ -15,6 +15,11 @@
 
 namespace seqwin::internal {
 
+/** Number of bits reserved for worker ID in `WorkerNodeLM`. */
+inline constexpr unsigned worker_id_bits = 16;
+/** Maximum number of logical workers representable by `WorkerNodeLM`. */
+inline constexpr std::size_t max_workers = std::size_t{1} << worker_id_bits;
+
 using KmerMap = ankerl::unordered_dense::huge_page::map<
     std::uint64_t,
     std::size_t,
@@ -26,7 +31,7 @@ using KmerMap = ankerl::unordered_dense::huge_page::map<
 /**
  * @brief Per-worker maps from a k-mer hash to its offset in `Nodes::kmers`.
  *
- * Each worker/hash pair owns a disjoint segment inside `Nodes::kmers`.
+ * Each worker/hash pair owns a disjoint range inside `Nodes::kmers`.
  * During low-memory k-mer recomputing, these offsets are advanced as write cursors.
  */
 using KmerMaps = Array<KmerMap>;
@@ -40,9 +45,10 @@ using KmerMaps = Array<KmerMap>;
  * In standard mode, materializes `graph.nodes.kmers`.
  * In low-memory mode, returns per-worker k-mer maps for second-pass recomputation.
  *
- * Global graph arrays are output directly in `graph`.
  * Edges are merged before k-mer materialization or map construction to reduce peak memory.
  * Worker-local arrays are released as they are consumed.
+ *
+ * Final graph arrays are output directly in `graph`.
  */
 KmerMaps merge_worker_graphs(
     Array<WorkerGraph>& graphs,

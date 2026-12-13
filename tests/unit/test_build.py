@@ -178,9 +178,9 @@ def test_low_memory_build_matches_standard(tmp_path, targets_dir, non_targets_di
 
 def test_worker_graph_materialization_across_segments(tmp_path: Path) -> None:
     kmerlen = 31
-    # On 64-bit builds, a segment holds 2**20 node entries or 2**19 edge entries.
+    # On 64-bit builds, a segment holds 2**20 worker-local nodes or 2**19 worker-local edges.
     n_positions = 2**20 + 32
-    # Repeat minimizers from both sides of the node entry boundary within
+    # Repeat k-mers from both sides of the node segment boundary within
     # the first worker to exercise scattering and count reconstruction.
     n_shared = 64
     bases = np.frombuffer(b'ACGT', dtype='S1')

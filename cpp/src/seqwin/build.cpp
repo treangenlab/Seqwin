@@ -26,7 +26,7 @@ namespace {
 /**
  * @brief Recompute k-mers for a merged graph in low-memory mode.
  *
- * Replays each worker's assemblies, recomputes minimizers, and writes them directly
+ * Replays each worker's assemblies, recomputes k-mers, and writes them directly
  * into their final `Nodes::kmers` positions using the per-worker k-mer maps.
  */
 Array<Kmer> recompute_kmers(
@@ -95,6 +95,8 @@ Array<Kmer> recompute_kmers(
  *
  * The resulting node indices are unique and strictly ascending within each
  * assembly, with assembly ranges described by `Graph::node_offsets`.
+ *
+ * Requires k-mers within each node to be ordered by record index.
  */
 void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
     if (graph.record_offsets.empty()) {
@@ -202,7 +204,7 @@ Graph build(
         std::max<std::size_t>(1, n_cpu),
         std::max<std::size_t>(1, n_assemblies)
     );
-    if (n_workers > internal::WorkerNodeLM::max_workers) {
+    if (n_workers > internal::max_workers) {
         throw std::runtime_error("Number of workers exceeds worker-node range");
     }
     internal::ThreadPool pool(n_workers);
