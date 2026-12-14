@@ -37,16 +37,16 @@ pybind11_add_module(_native
     src/seqwin/build.cpp
     src/seqwin/build_worker_graph.cpp
     src/seqwin/merge_worker_graphs.cpp
+    src/seqwin/minimizer.cpp
     src/seqwin/extract.cpp
     src/seqwin/query_internals.cpp
     src/seqwin/query.cpp
     src/utils/fasta_reader.cpp
     src/utils/logging.cpp
-    vendor/btllib/minimizer.cpp
-    vendor/btllib/status.cpp
+    vendor/nthash/src/kmer.cpp
 )
 
-target_include_directories(_native PRIVATE include src vendor)
+target_include_directories(_native PRIVATE include src vendor vendor/nthash/include)
 target_link_libraries(_native PRIVATE ZLIB::ZLIBSTATIC)
 
 # GCC 8's libstdc++ keeps std::filesystem symbols in a separate library.

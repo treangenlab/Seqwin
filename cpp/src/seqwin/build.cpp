@@ -8,12 +8,11 @@
 #include <string>
 #include <vector>
 
-#include <btllib/minimizer.hpp>
-
 #include "seqwin/array.hpp"
 #include "seqwin/build_worker_graph.hpp"
 #include "seqwin/graph.hpp"
 #include "seqwin/merge_worker_graphs.hpp"
+#include "seqwin/minimizer.hpp"
 #include "utils/fasta_reader.hpp"
 #include "utils/logging.hpp"
 #include "utils/memory.hpp"
@@ -61,7 +60,7 @@ Array<Kmer> recompute_kmers(
                         record.id + " in assembly " + assembly_paths[assembly_idx]);
                 }
 
-                const auto mins = btllib::minimize_sequence(
+                const auto mins = minimize_sequence(
                     record.sequence,
                     kmerlen,
                     windowsize

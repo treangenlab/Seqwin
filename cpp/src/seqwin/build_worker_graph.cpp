@@ -10,10 +10,10 @@
 
 #include <ankerl/huge_page_allocator.h>
 #include <ankerl/unordered_dense.h>
-#include <btllib/minimizer.hpp>
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
+#include "seqwin/minimizer.hpp"
 #include "utils/fasta_reader.hpp"
 
 namespace seqwin::internal {
@@ -82,7 +82,7 @@ WorkerGraph build_worker_graph(
             }
 
             // Compute k-mers for the current record
-            const auto mins = btllib::minimize_sequence(record.sequence, kmerlen, windowsize);
+            const auto mins = minimize_sequence(record.sequence, kmerlen, windowsize);
             for (const auto& m : mins) {
                 if (!low_memory) {
                     raw_kmers.emplace_back(
