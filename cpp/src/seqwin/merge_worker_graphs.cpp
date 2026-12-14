@@ -24,10 +24,10 @@ namespace {
  * K-mer count and worker ID share a packed 64-bit representation,
  * using 48 and 16 bits, respectively.
  */
-struct WorkerNodeLM {
-    WorkerNodeLM() noexcept = default;
+struct WorkerNode {
+    WorkerNode() noexcept = default;
 
-    WorkerNodeLM(
+    WorkerNode(
         std::uint64_t hash_,
         std::size_t count_,
         std::size_t worker_id_
@@ -71,16 +71,16 @@ private:
  *
  * `offset` and `count()` define a range in `WorkerGraph::kmers`.
  */
-struct WorkerNode : WorkerNodeLM {
-    WorkerNode() noexcept = default;
+struct WorkerNodeStd : WorkerNode {
+    WorkerNodeStd() noexcept = default;
 
-    WorkerNode(
+    WorkerNodeStd(
         std::uint64_t hash_,
         std::size_t offset_,
         std::size_t count_,
         std::size_t worker_id_
     )
-        : WorkerNodeLM(hash_, count_, worker_id_),
+        : WorkerNode(hash_, count_, worker_id_),
           offset(offset_)
     {}
 
@@ -88,12 +88,12 @@ struct WorkerNode : WorkerNodeLM {
     std::size_t offset;
 };
 
-static_assert(std::is_default_constructible_v<WorkerNodeLM>);
-static_assert(std::is_copy_assignable_v<WorkerNodeLM>);
-static_assert(std::is_trivially_copyable_v<WorkerNodeLM>);
 static_assert(std::is_default_constructible_v<WorkerNode>);
 static_assert(std::is_copy_assignable_v<WorkerNode>);
 static_assert(std::is_trivially_copyable_v<WorkerNode>);
+static_assert(std::is_default_constructible_v<WorkerNodeStd>);
+static_assert(std::is_copy_assignable_v<WorkerNodeStd>);
+static_assert(std::is_trivially_copyable_v<WorkerNodeStd>);
 
 /**
  * @brief Worker edge materialized from a `WorkerGraph::edges` entry.
@@ -102,9 +102,9 @@ static_assert(std::is_trivially_copyable_v<WorkerNode>);
  * The weight can aggregate contributions from multiple workers.
  */
 struct WorkerEdge {
-    /** Hash of the smaller k-mer endpoint, or global node index. */
+    /** First endpoint hash or global node index. */
     std::uint64_t first;
-    /** Hash of the larger k-mer endpoint, or global node index. */
+    /** Second endpoint hash or global node index. */
     std::uint64_t second;
     /** Number of assemblies where the endpoints are adjacent. */
     std::size_t weight;
@@ -193,7 +193,7 @@ std::pair<Array<WorkerNodeT>, Array<WorkerEdge>> materialize_worker_arrays(
     Array<WorkerGraph>& graphs,
     ThreadPool& pool
 ) {
-    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNodeLM>;
+    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNode>;
 
     Array<std::size_t> node_offsets(graphs.size() + 1);
     Array<std::size_t> edge_offsets(graphs.size() + 1);
@@ -214,14 +214,14 @@ std::pair<Array<WorkerNodeT>, Array<WorkerEdge>> materialize_worker_arrays(
         if constexpr (low_memory) {
             consume_segments(graph.nodes, [&](std::size_t i, const auto& node) {
                 const auto& [hash, count] = node;
-                worker_nodes[node_offset + i] = WorkerNodeLM{hash, count, worker_id};
+                worker_nodes[node_offset + i] = WorkerNode{hash, count, worker_id};
             });
         } else {
             // Recover k-mer counts from consecutive starting offsets
             std::size_t next_offset = graph.n_kmers;
             consume_segments(graph.nodes, [&](std::size_t i, const auto& node) {
                 const auto& [hash, offset] = node;
-                worker_nodes[node_offset + i] = WorkerNode{
+                worker_nodes[node_offset + i] = WorkerNodeStd{
                     hash, offset, next_offset - offset, worker_id
                 };
                 next_offset = offset;
@@ -253,7 +253,7 @@ Array<NodeChunk> prepare_node_chunks(
         hashes.reset();
         return {};
     }
-    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNodeLM>;
+    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNode>;
 
     // Stable sort keeps each hash run in worker order
     // Workers process assembly ranges in order, so the k-mers of
@@ -356,10 +356,10 @@ void merge_node_chunks(
  * The memory of `worker_nodes` and `WorkerGraph::kmers` is released before returning.
  */
 KmerMaps merge_nodes(
-    Array<WorkerNode>& worker_nodes,
+    Array<WorkerNodeStd>& worker_nodes,
     const Array<NodeChunk>& chunks,
-    Graph& graph,
     Array<WorkerGraph>& graphs,
+    Graph& graph,
     ThreadPool& pool
 ) {
     log_python(LogLevel::DEBUG, "- Merging worker nodes and materializing k-mers...");
@@ -374,7 +374,7 @@ KmerMaps merge_nodes(
 
     nodes.kmers = Array<Kmer>(chunks.back().kmer_offset + chunks.back().kmer_count);
     merge_node_chunks(worker_nodes, chunks, nodes, pool, [&](
-        const WorkerNode& worker_node,
+        const WorkerNodeStd& worker_node,
         std::size_t kmer_cursor,
         std::size_t
     ) {
@@ -405,10 +405,10 @@ KmerMaps merge_nodes(
  * The memory of `worker_nodes` is released before returning.
  */
 KmerMaps merge_nodes(
-    Array<WorkerNodeLM>& worker_nodes,
+    Array<WorkerNode>& worker_nodes,
     Array<NodeChunk>& chunks,
-    Graph& graph,
     const Array<WorkerGraph>& graphs,
+    Graph& graph,
     ThreadPool& pool
 ) {
     log_python(LogLevel::DEBUG, "- Merging worker nodes and constructing k-mer maps...");
@@ -443,7 +443,7 @@ KmerMaps merge_nodes(
     }
 
     merge_node_chunks(worker_nodes, chunks, nodes, pool, [&](
-        const WorkerNodeLM& worker_node,
+        const WorkerNode& worker_node,
         std::size_t kmer_cursor,
         std::size_t chunk_id
     ) {
@@ -613,7 +613,7 @@ KmerMaps merge_worker_graphs_impl(
     graph.edges = merge_edges(worker_edges, graph.nodes.hashes, pool);
     log_python(LogLevel::DEBUG, "- Found ", graph.edges.size(), " unique edges");
 
-    return merge_nodes(worker_nodes, chunks, graph, graphs, pool);
+    return merge_nodes(worker_nodes, chunks, graphs, graph, pool);
 }
 
 } // namespace
@@ -627,9 +627,9 @@ KmerMaps merge_worker_graphs(
 ) {
     graph.record_offsets = merge_record_offsets(graphs, n_assemblies);
     if (low_memory) {
-        return merge_worker_graphs_impl<WorkerNodeLM>(graphs, graph, pool);
+        return merge_worker_graphs_impl<WorkerNode>(graphs, graph, pool);
     }
-    return merge_worker_graphs_impl<WorkerNode>(graphs, graph, pool);
+    return merge_worker_graphs_impl<WorkerNodeStd>(graphs, graph, pool);
 }
 
 } // namespace seqwin::internal

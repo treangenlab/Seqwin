@@ -96,10 +96,6 @@ WorkerGraph build_worker_graph(
             }
             ++record_idx;
 
-            // At least two k-mers are required to form an edge
-            if (mins.size() < 2) {
-                continue;
-            }
             // Add undirected edges between consecutive k-mers
             for (std::size_t i = 0; i + 1 < mins.size(); ++i) {
                 auto u = mins[i].out_hash;
@@ -140,7 +136,7 @@ WorkerGraph build_worker_graph(
             auto node_it = node_map.find(rk.hash);
             if (node_it == node_map.end()) {
                 throw std::logic_error(
-                    "Standard-mode k-mer scattering found an unknown minimizer hash"
+                    "Standard-mode k-mer scattering found an unknown k-mer hash"
                 );
             }
             graph.kmers[--node_it->second] = rk.kmer;

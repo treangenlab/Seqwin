@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstddef>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <zlib.h>
@@ -252,8 +254,6 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
     return records;
 }
 
-} // namespace
-
 bool is_gzip_fasta(std::string_view path) {
     constexpr std::string_view suffix = ".gz";
     return path.size() >= suffix.size() && std::equal(
@@ -263,6 +263,8 @@ bool is_gzip_fasta(std::string_view path) {
         }
     );
 }
+
+} // namespace
 
 std::vector<FastaRecord> read_fasta(const std::string& path) {
     if (is_gzip_fasta(path)) {

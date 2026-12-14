@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <utility>
 
 #include <ankerl/huge_page_allocator.h>
 #include <ankerl/unordered_dense.h>
@@ -15,9 +14,9 @@
 
 namespace seqwin::internal {
 
-/** Number of bits reserved for worker ID in `WorkerNodeLM`. */
+/** Number of bits reserved for worker ID in `WorkerNode`. */
 inline constexpr unsigned worker_id_bits = 16;
-/** Maximum number of logical workers representable by `WorkerNodeLM`. */
+/** Maximum number of logical workers representable by `WorkerNode`. */
 inline constexpr std::size_t max_workers = std::size_t{1} << worker_id_bits;
 
 using KmerMap = ankerl::unordered_dense::huge_page::map<
@@ -32,7 +31,7 @@ using KmerMap = ankerl::unordered_dense::huge_page::map<
  * @brief Per-worker maps from a k-mer hash to its offset in `Nodes::kmers`.
  *
  * Each worker/hash pair owns a disjoint range inside `Nodes::kmers`.
- * During low-memory k-mer recomputing, these offsets are advanced as write cursors.
+ * During low-memory k-mer recomputation, these offsets are advanced as write cursors.
  */
 using KmerMaps = Array<KmerMap>;
 

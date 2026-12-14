@@ -33,31 +33,26 @@ Array<Kmer> recompute_kmers(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
-    const Array<WorkerGraph>& graphs,
-    const Array<std::uint32_t>& record_offsets,
     KmerMaps& kmer_maps,
+    const Array<WorkerGraph>& graphs,
+    const Graph& graph,
     ThreadPool& pool
 ) {
     if (kmer_maps.size() != graphs.size()) {
         throw std::logic_error("Low-memory k-mer map count does not match worker graph count");
     }
 
-    std::size_t total_kmers = 0;
-    for (const auto& graph : graphs) {
-        total_kmers += graph.n_kmers;
-    }
-    Array<Kmer> kmers(total_kmers);
-
+    Array<Kmer> kmers(graph.nodes.offsets.back());
     pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
-        const auto& graph = graphs[worker_id];
+        const auto& worker_graph = graphs[worker_id];
         auto& hash_to_cursor = kmer_maps[worker_id];
         for (
-            std::size_t assembly_idx = graph.assembly_start;
-            assembly_idx < graph.assembly_stop;
+            std::size_t assembly_idx = worker_graph.assembly_start;
+            assembly_idx < worker_graph.assembly_stop;
             ++assembly_idx
         ) {
             auto records = read_fasta(assembly_paths[assembly_idx]);
-            std::uint32_t record_idx = record_offsets[assembly_idx];
+            std::uint32_t record_idx = graph.record_offsets[assembly_idx];
 
             for (const auto& record : records) {
                 if (record.sequence.size() > std::numeric_limits<std::uint32_t>::max()) {
@@ -72,14 +67,13 @@ Array<Kmer> recompute_kmers(
                     windowsize
                 );
                 for (const auto& m : mins) {
-                    auto cursor_it = hash_to_cursor.find(m.out_hash);
-                    if (cursor_it == hash_to_cursor.end()) {
+                    auto it = hash_to_cursor.find(m.out_hash);
+                    if (it == hash_to_cursor.end()) {
                         throw std::runtime_error(
-                            "Low-memory minimizer recomputation found an unknown minimizer hash"
+                            "Low-memory k-mer recomputation found an unknown k-mer hash"
                         );
                     }
-                    auto& cursor = cursor_it->second;
-                    kmers[cursor++] = Kmer{static_cast<std::uint32_t>(m.pos), record_idx};
+                    kmers[it->second++] = Kmer{static_cast<std::uint32_t>(m.pos), record_idx};
                 }
                 ++record_idx;
             }
@@ -116,6 +110,24 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
         );
     });
 
+    // Visit each assembly containing the given node exactly once
+    const auto visit_node_assemblies = [&](
+        std::size_t node_idx,
+        auto&& visit_assembly
+    ) {
+        const auto* begin = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx];
+        const auto* end = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx + 1];
+        std::uint32_t previous_assembly = std::numeric_limits<std::uint32_t>::max();
+
+        for (const auto* kmer = begin; kmer != end; ++kmer) {
+            const auto assembly_idx = record_to_assembly[kmer->record_idx];
+            if (assembly_idx != previous_assembly) {
+                visit_assembly(assembly_idx);
+                previous_assembly = assembly_idx;
+            }
+        }
+    };
+
     // Partition the node-index range into contiguous chunks for parallel processing
     const std::size_t n_chunks = std::min(pool.size(), n_nodes);
 
@@ -128,19 +140,12 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
         auto* chunk_counts = assembly_counts.data() + chunk_id * n_assemblies;
         std::fill_n(chunk_counts, n_assemblies, 0);
         for (std::size_t node_idx = start; node_idx < stop; ++node_idx) {
-            const auto* begin = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx];
-            const auto* end = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx + 1];
-            std::uint32_t previous_assembly = std::numeric_limits<std::uint32_t>::max();
             std::uint32_t prevalence = 0;
 
-            for (const auto* kmer = begin; kmer != end; ++kmer) {
-                const auto assembly_idx = record_to_assembly[kmer->record_idx];
-                if (assembly_idx != previous_assembly) {
-                    ++chunk_counts[assembly_idx];
-                    ++prevalence;
-                    previous_assembly = assembly_idx;
-                }
-            }
+            visit_node_assemblies(node_idx, [&](std::uint32_t assembly_idx) {
+                ++chunk_counts[assembly_idx];
+                ++prevalence;
+            });
             graph.nodes.prevalences[node_idx] = prevalence;
         }
     });
@@ -165,17 +170,10 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
     graph.assembly_nodes = Array<std::size_t>(global_offset);
     pool.parallel_for(n_nodes, [&](std::size_t node_idx, std::size_t chunk_id) {
         auto* chunk_cursors = assembly_counts.data() + chunk_id * n_assemblies;
-        const auto* begin = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx];
-        const auto* end = graph.nodes.kmers.data() + graph.nodes.offsets[node_idx + 1];
-        std::uint32_t previous_assembly = std::numeric_limits<std::uint32_t>::max();
 
-        for (const auto* kmer = begin; kmer != end; ++kmer) {
-            const auto assembly_idx = record_to_assembly[kmer->record_idx];
-            if (assembly_idx != previous_assembly) {
-                graph.assembly_nodes[chunk_cursors[assembly_idx]++] = node_idx;
-                previous_assembly = assembly_idx;
-            }
-        }
+        visit_node_assemblies(node_idx, [&](std::uint32_t assembly_idx) {
+            graph.assembly_nodes[chunk_cursors[assembly_idx]++] = node_idx;
+        });
     });
 }
 
@@ -228,7 +226,6 @@ Graph build(
             low_memory
         );
     });
-    internal::trim_heap();
     for (std::size_t worker_id = 0; worker_id < graphs.size(); ++worker_id) {
         const auto& worker_graph = graphs[worker_id];
         if (worker_graph.record_offsets.empty()) {
@@ -254,7 +251,6 @@ Graph build(
         pool,
         low_memory
     );
-    internal::trim_heap();
 
     if (low_memory) {
         log_python("- Recomputing minimizers from input assemblies...");
@@ -262,17 +258,15 @@ Graph build(
             assembly_paths,
             kmerlen,
             windowsize,
-            graphs,
-            graph.record_offsets,
             kmer_maps,
+            graphs,
+            graph,
             pool
         );
     }
-    internal::trim_heap();
 
     log_python("- Building assembly-to-node index and calculating node prevalences...");
     internal::build_assembly_nodes(graph, pool);
-    internal::trim_heap();
 
     log_python("- Graph contains ", graph.nodes.kmers.size(), " minimizers");
     log_python("- Graph contains ", graph.nodes.size(), " nodes (unique minimizer hashes)");
