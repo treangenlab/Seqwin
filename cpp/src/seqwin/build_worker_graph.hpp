@@ -2,10 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <stdexcept>
+#include <functional>
+#include <limits>
 #include <string>
-#include <type_traits>
+#include <utility>
 #include <vector>
+
+#include <ankerl/huge_page_allocator.h>
+#include <ankerl/unordered_dense.h>
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
@@ -13,124 +17,100 @@
 namespace seqwin::internal {
 
 /**
- * @brief Worker-local k-mer graph node used in low-memory mode.
+ * @brief Segment size in bytes for worker-local graph storage.
  *
- * The count and worker ID share a packed 64-bit representation, using 48 and
- * 16 bits, respectively.
+ * Segmented storage allows the graph to grow without reallocating existing entries
+ * when its final size is unknown.
+ * A 16 MiB segment allows the use of `huge_page`.
  */
-struct WorkerNodeLM {
-private:
-    static constexpr unsigned worker_bits = 16;
+constexpr std::size_t segment_size = 16 * 1024 * 1024;
 
-public:
-    /**
-     * Maximum number of logical workers representable by a worker node.
-     * Callers must validate against this limit before assigning worker IDs.
-     */
-    static constexpr std::size_t max_workers = std::size_t{1} << worker_bits;
+/**
+ * @brief Map from k-mer hashes to their occurrence counts or offsets.
+ *
+ * During graph accumulation, map values are k-mer occurrence counts.
+ * In standard mode, these counts are converted to starting offsets after k-mer scattering.
+ * In low-memory mode, occurrence counts are retained.
+ */
+using NodeMap = ankerl::unordered_dense::huge_page::segmented_map<
+    std::uint64_t,
+    std::size_t,
+    ankerl::unordered_dense::hash<std::uint64_t>,
+    std::equal_to<std::uint64_t>,
+    ankerl::unordered_dense::bucket_type::group_big,
+    segment_size
+>;
 
-    WorkerNodeLM() noexcept = default;
+/**
+ * @brief Undirected edge represented by k-mer hashes in canonical order.
+ *
+ * The first hash is less than or equal to the second.
+ */
+using EdgeKey = std::pair<std::uint64_t, std::uint64_t>;
 
-    WorkerNodeLM(
-        std::uint64_t hash_,
-        std::size_t count_,
-        std::size_t worker_id_
-    )
-        : hash(hash_),
-          packed_(pack(count_, worker_id_))
-    {}
+struct EdgeValue {
+    /** Number of assemblies containing this edge. */
+    std::uint32_t weight = 0;
+    /** Index of the last assembly counted towards the weight. */
+    std::uint32_t last_seen_assembly = std::numeric_limits<std::uint32_t>::max();
+};
 
-    /** Hash value of the k-mers represented by this node. */
-    std::uint64_t hash;
-    /** Number of k-mer occurrences represented by this node. */
-    std::size_t count() const noexcept {
-        return static_cast<std::size_t>(packed_ >> worker_bits);
-    }
-    /** Logical worker that produced this node. Used by the merging step. */
-    std::size_t worker_id() const noexcept {
-        return static_cast<std::size_t>(packed_ & worker_mask);
-    }
+/**
+ * @brief Map from undirected edges to their assembly-level weight.
+ */
+using EdgeMap = ankerl::unordered_dense::huge_page::segmented_map<
+    EdgeKey,
+    EdgeValue,
+    ankerl::unordered_dense::hash<EdgeKey>,
+    std::equal_to<EdgeKey>,
+    ankerl::unordered_dense::bucket_type::group_big,
+    segment_size
+>;
 
-private:
-    static constexpr unsigned count_bits = 64 - worker_bits;
-    static constexpr std::uint64_t count_max = (std::uint64_t{1} << count_bits) - 1;
-    static constexpr std::uint64_t worker_mask = (std::uint64_t{1} << worker_bits) - 1;
-
-    static std::uint64_t pack(
-        std::size_t count,
-        std::size_t worker_id
-    ) {
-        if (count > count_max) {
-            throw std::overflow_error("Worker-node k-mer count exceeds 48-bit range");
+/**
+ * @brief Consume a segmented vector in reverse order,
+ * releasing each segment after processing its elements.
+ */
+template <typename T, typename Allocator, std::size_t SegmentSize, typename Consume>
+void consume_segments(
+    ankerl::unordered_dense::segmented_vector<T, Allocator, SegmentSize>& values,
+    Consume&& consume
+) {
+    while (!values.empty()) {
+        const auto [data, count] = values.last_segment();
+        const std::size_t start = values.size() - count;
+        for (std::size_t i = count; i > 0; --i) {
+            consume(start + i - 1, data[i - 1]);
         }
-        return
-            (static_cast<std::uint64_t>(count) << worker_bits) |
-            static_cast<std::uint64_t>(worker_id);
+        values.resize(start);
+        values.release_unused_segments();
     }
-    std::uint64_t packed_;
-};
-
-/**
- * @brief Worker-local k-mer graph node used in standard mode.
- *
- * `offset` and `count()` define a range in `WorkerGraph::kmers`.
- */
-struct WorkerNode : WorkerNodeLM {
-    WorkerNode() noexcept = default;
-
-    WorkerNode(
-        std::uint64_t hash_,
-        std::size_t offset_,
-        std::size_t count_,
-        std::size_t worker_id_
-    )
-        : WorkerNodeLM(hash_, count_, worker_id_),
-          offset(offset_)
-    {}
-
-    /** Offset into `WorkerGraph::kmers` for this node. */
-    std::size_t offset;
-};
-
-static_assert(std::is_default_constructible_v<WorkerNodeLM>);
-static_assert(std::is_copy_assignable_v<WorkerNodeLM>);
-static_assert(std::is_trivially_copyable_v<WorkerNodeLM>);
-static_assert(std::is_default_constructible_v<WorkerNode>);
-static_assert(std::is_copy_assignable_v<WorkerNode>);
-static_assert(std::is_trivially_copyable_v<WorkerNode>);
-
-/**
- * @brief Worker-local edge whose endpoints are k-mer hashes.
- */
-struct WorkerEdge {
-    /** Hash of the smaller k-mer endpoint. */
-    std::uint64_t first;
-    /** Hash of the larger k-mer endpoint. */
-    std::uint64_t second;
-    /** Number of assemblies where the endpoints are adjacent. */
-    std::size_t weight;
-};
+}
 
 /**
  * @brief Partial k-mer graph built by one logical worker.
+ *
+ * Worker-local nodes and edges are backed by segmented storage
+ * extracted from their corresponding map.
  */
 struct WorkerGraph {
     /**
-     * K-mer occurrences generated by this worker, grouped by hash.
-     * Empty in low-memory mode.
+     * K-mers grouped by hash in node storage order.
+     * Record indices are worker-local. Empty in low-memory mode.
      */
     Array<Kmer> kmers;
-    /** Unsorted worker-local nodes used in standard mode. */
-    Array<WorkerNode> nodes;
-    /** Unsorted worker-local nodes used in low-memory mode. */
-    Array<WorkerNodeLM> nodes_lm;
-    /** Unsorted worker-local edges. */
-    Array<WorkerEdge> edges;
+    /**
+     * Unsorted worker-local nodes. Each entry stores a hash and a starting offset
+     * into `kmers` (standard mode) or a k-mer count (low-memory mode).
+     */
+    NodeMap::value_container_type nodes;
+    /** Unsorted worker-local edges. Each entry stores a canonical hash pair and its weight. */
+    EdgeMap::value_container_type edges;
     /** Worker-local cumulative FASTA record offsets by assembly, including the final sentinel. */
     Array<std::uint32_t> record_offsets;
     /** Total number of k-mers generated by this worker. */
     std::size_t n_kmers = 0;
-    /** Number of worker-local nodes materialized by this worker. */
+    /** Number of worker-local nodes. */
     std::size_t n_nodes = 0;
     /** Global index of the first assembly assigned to this worker. */
     std::size_t assembly_start = 0;
@@ -139,11 +119,11 @@ struct WorkerGraph {
 };
 
 /**
- * @brief Build the worker-local portion of a minimizer graph.
+ * @brief Build the worker-local portion of a k-mer graph.
  *
- * In standard mode, materializes worker-local `kmers` (grouped by hash).
- * In low-memory mode, skips k-mer materialization and records only the node metadata
- * needed for second-pass k-mer recomputation.
+ * Both modes compute k-mers and accumulate worker-local nodes and edges.
+ * Standard mode also materializes worker-local k-mers.
+ * Low-memory mode retains their counts for a second pass that recomputes k-mers.
  */
 WorkerGraph build_worker_graph(
     const std::vector<std::string>& assembly_paths,
@@ -151,7 +131,6 @@ WorkerGraph build_worker_graph(
     std::size_t windowsize,
     std::size_t assembly_start,
     std::size_t assembly_stop,
-    std::size_t worker_id,
     bool low_memory
 );
 

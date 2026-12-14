@@ -3,9 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
-#include <utility>
 
+#include <ankerl/huge_page_allocator.h>
 #include <ankerl/unordered_dense.h>
 
 #include "seqwin/array.hpp"
@@ -15,20 +14,24 @@
 
 namespace seqwin::internal {
 
-using KmerMap = ankerl::unordered_dense::map<
+/** Number of bits reserved for worker ID in `WorkerNode`. */
+inline constexpr unsigned worker_id_bits = 16;
+/** Maximum number of logical workers representable by `WorkerNode`. */
+inline constexpr std::size_t max_workers = std::size_t{1} << worker_id_bits;
+
+using KmerMap = ankerl::unordered_dense::huge_page::map<
     std::uint64_t,
     std::size_t,
     ankerl::unordered_dense::hash<std::uint64_t>,
     std::equal_to<std::uint64_t>,
-    std::allocator<std::pair<std::uint64_t, std::size_t>>,
-    ankerl::unordered_dense::bucket_type::big
+    ankerl::unordered_dense::bucket_type::group_big
 >;
 
 /**
  * @brief Per-worker maps from a k-mer hash to its offset in `Nodes::kmers`.
  *
- * Each worker/hash pair owns a disjoint segment inside `Nodes::kmers`.
- * During low-memory k-mer recomputing, these offsets are advanced as write cursors.
+ * Each worker/hash pair owns a disjoint range inside `Nodes::kmers`.
+ * During low-memory k-mer recomputation, these offsets are advanced as write cursors.
  */
 using KmerMaps = Array<KmerMap>;
 
@@ -41,9 +44,10 @@ using KmerMaps = Array<KmerMap>;
  * In standard mode, materializes `graph.nodes.kmers`.
  * In low-memory mode, returns per-worker k-mer maps for second-pass recomputation.
  *
- * Global graph arrays are output directly in `graph`.
  * Edges are merged before k-mer materialization or map construction to reduce peak memory.
  * Worker-local arrays are released as they are consumed.
+ *
+ * Final graph arrays are output directly in `graph`.
  */
 KmerMaps merge_worker_graphs(
     Array<WorkerGraph>& graphs,
