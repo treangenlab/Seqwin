@@ -45,6 +45,7 @@ Array<Kmer> recompute_kmers(
     pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
         const auto& worker_graph = graphs[worker_id];
         auto& hash_to_cursor = kmer_maps[worker_id];
+        MinimizerGenerator generator(kmerlen, windowsize);
         for (
             std::size_t assembly_idx = worker_graph.assembly_start;
             assembly_idx < worker_graph.assembly_stop;
@@ -60,20 +61,17 @@ Array<Kmer> recompute_kmers(
                         record.id + " in assembly " + assembly_paths[assembly_idx]);
                 }
 
-                const auto mins = minimize_sequence(
-                    record.sequence,
-                    kmerlen,
-                    windowsize
-                );
-                for (const auto& m : mins) {
-                    auto it = hash_to_cursor.find(m.out_hash);
-                    if (it == hash_to_cursor.end()) {
-                        throw std::runtime_error(
-                            "Low-memory k-mer recomputation found an unknown k-mer hash"
-                        );
+                generator.for_each_batch(record.sequence, [&](ArrayView<Minimizer> batch) {
+                    for (const auto& m : batch) {
+                        auto it = hash_to_cursor.find(m.hash);
+                        if (it == hash_to_cursor.end()) {
+                            throw std::runtime_error(
+                                "Low-memory k-mer recomputation found an unknown k-mer hash"
+                            );
+                        }
+                        kmers[it->second++] = Kmer{m.pos, record_idx};
                     }
-                    kmers[it->second++] = Kmer{static_cast<std::uint32_t>(m.pos), record_idx};
-                }
+                });
                 ++record_idx;
             }
         }

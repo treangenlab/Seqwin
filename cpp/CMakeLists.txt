@@ -37,7 +37,6 @@ pybind11_add_module(_native
     src/seqwin/build.cpp
     src/seqwin/build_worker_graph.cpp
     src/seqwin/merge_worker_graphs.cpp
-    src/seqwin/minimizer.cpp
     src/seqwin/extract.cpp
     src/seqwin/query_internals.cpp
     src/seqwin/query.cpp

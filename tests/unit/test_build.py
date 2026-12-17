@@ -84,6 +84,54 @@ def test_build_threading_equivalence(targets_dir, non_targets_dir) -> None:
         _assert_graph_outputs_equal(single_worker, parallel)
 
 
+@pytest.mark.parametrize('low_memory', (False, True))
+def test_minimizer_ties_gaps_and_record_boundaries(tmp_path: Path, low_memory: bool) -> None:
+    assembly = tmp_path / 'assembly.fasta'
+    assembly.write_text(
+        '>gap\nCCCCCCCCNNNNNaaaaaa\n'
+        '>short\nAC\n'
+        '>partial\nAAAAANAAAAA\n'
+        '>single\nACGTACG\n'
+    )
+    graph = Graph([assembly], kmerlen=5, windowsize=3, low_memory=low_memory)
+
+    # Rightmost ties select CCCCC at 2 and 3. Both AAAAA windows span the gap.
+    assert graph.nodes.hashes.tolist() == [
+        5885948463069892943, 16651443883844471704, 17022487547313612817,
+    ]
+    assert graph.nodes.offsets.tolist() == [0, 2, 3, 5]
+    assert graph.nodes.kmers.tolist() == [(2, 0), (3, 0), (0, 3), (13, 0), (14, 0)]
+    assert graph.edges.tolist() == [(0, 0, 1), (0, 2, 1), (2, 2, 1)]
+
+
+def test_minimizer_rescan_prefers_rightmost_tie_after_wraparound(tmp_path: Path) -> None:
+    assembly = tmp_path / 'assembly.fasta'
+    assembly.write_text('>wrapped\nCCCCCNACGTANAAAAAANCCCCC\n')
+    graph = Graph([assembly], kmerlen=5, windowsize=3)
+
+    # When ACGTA expires, the tied AAAAA k-mers occupy slots 2 and 0, in that order.
+    assert graph.nodes.kmers.tolist() == [(6, 0), (13, 0)]
+
+
+@pytest.mark.parametrize('low_memory', (False, True))
+@pytest.mark.parametrize('n_c', (1023, 1024))
+def test_edges_across_minimizer_batches(tmp_path: Path, n_c: int, low_memory: bool) -> None:
+    # The only edge across the batch boundary is AAAAA-AAAAA or CCCCC-AAAAA.
+    sequence = 'C' * (n_c + 4) + 'N' + 'A' * (1025 - n_c + 4)
+    assembly = tmp_path / 'assembly.fasta'
+    assembly.write_text(f'>split\n{sequence}\n>invalid\nNNNNN\n>single\nACGTA\n')
+    graph = Graph([assembly], kmerlen=5, windowsize=1, low_memory=low_memory)
+
+    assert graph.nodes.offsets.tolist() == [0, n_c, n_c + 1, 1026]
+    np.testing.assert_array_equal(graph.nodes.kmers[:n_c]['pos'], np.arange(n_c))
+    assert graph.nodes.kmers[n_c].tolist() == (0, 2)
+    assert graph.nodes.kmers[n_c + 1:].tolist() == [(pos, 0) for pos in range(n_c + 5, 1030)]
+    edges = [(0, 0, 1), (0, 2, 1)]
+    if n_c == 1023:
+        edges.append((2, 2, 1))
+    assert graph.edges.tolist() == edges
+
+
 def test_duplicate_edges_across_workers_are_aggregated(tmp_path: Path) -> None:
     assembly_paths = [tmp_path / f'assembly-{i}.fasta' for i in range(2)]
     for path in assembly_paths:

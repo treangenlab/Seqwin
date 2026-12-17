@@ -1,5 +1,6 @@
 #include "seqwin/build_worker_graph.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -63,6 +64,7 @@ WorkerGraph build_worker_graph(
     graph.assembly_stop = assembly_stop;
 
     // Accumulate the worker-local graph
+    MinimizerGenerator generator(kmerlen, windowsize);
     RawKmers raw_kmers;
     NodeMap node_map;
     EdgeMap edge_map;
@@ -82,35 +84,35 @@ WorkerGraph build_worker_graph(
             }
 
             // Compute k-mers for the current record
-            const auto mins = minimize_sequence(record.sequence, kmerlen, windowsize);
-            for (const auto& m : mins) {
-                if (!low_memory) {
-                    raw_kmers.emplace_back(
-                        m.out_hash, static_cast<std::uint32_t>(m.pos), record_idx
-                    );
+            std::uint64_t previous_hash = 0;
+            bool has_previous = false;
+            generator.for_each_batch(record.sequence, [&](ArrayView<Minimizer> batch) {
+                for (const auto& m : batch) {
+                    if (!low_memory) {
+                        raw_kmers.emplace_back(m.hash, m.pos, record_idx);
+                    }
+                    // Count k-mers by hash
+                    auto node_it = node_map.try_emplace(m.hash, 0).first;
+                    ++node_it->second;
+                    ++graph.n_kmers;
                 }
-                // Count k-mers by hash
-                auto node_it = node_map.try_emplace(m.out_hash, 0).first;
-                ++node_it->second;
-                ++graph.n_kmers;
-            }
-            ++record_idx;
 
-            // Add undirected edges between consecutive k-mers
-            for (std::size_t i = 0; i + 1 < mins.size(); ++i) {
-                auto u = mins[i].out_hash;
-                auto v = mins[i + 1].out_hash;
-                if (v < u) {
-                    std::swap(u, v);
+                // Add undirected edges between consecutive k-mers
+                for (const auto& m : batch) {
+                    if (has_previous) {
+                        const EdgeKey key = std::minmax(previous_hash, m.hash);
+                        auto edge_it = edge_map.try_emplace(key).first;
+                        // Count each edge at most once per assembly
+                        if (edge_it->second.last_seen_assembly != assembly_idx_u32) {
+                            ++edge_it->second.weight;
+                            edge_it->second.last_seen_assembly = assembly_idx_u32;
+                        }
+                    }
+                    previous_hash = m.hash;
+                    has_previous = true;
                 }
-                const EdgeKey key{u, v};
-                auto edge_it = edge_map.try_emplace(key).first;
-                // Count each edge at most once per assembly
-                if (edge_it->second.last_seen_assembly != assembly_idx_u32) {
-                    ++edge_it->second.weight;
-                    edge_it->second.last_seen_assembly = assembly_idx_u32;
-                }
-            }
+            });
+            ++record_idx;
         }
         graph.record_offsets[assembly_idx - assembly_start + 1] = record_idx;
     }
