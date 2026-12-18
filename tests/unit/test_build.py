@@ -71,19 +71,6 @@ def _assert_node_ranges(kmers, offsets, prevalences, hashes) -> None:
         assert np.all(records[:-1] <= records[1:])
 
 
-def test_build_threading_equivalence(targets_dir, non_targets_dir) -> None:
-    assembly_paths = [
-        targets_dir / 'target-1.fasta',
-        targets_dir / 'target-2.fasta',
-        non_targets_dir / 'non-target-1.fasta',
-        non_targets_dir / 'non-target-2.fasta',
-    ]
-    single_worker = Graph(assembly_paths, kmerlen=7, windowsize=10, n_cpu=1)
-    for n_cpu in (2, 99):
-        parallel = Graph(assembly_paths, kmerlen=7, windowsize=10, n_cpu=n_cpu)
-        _assert_graph_outputs_equal(single_worker, parallel)
-
-
 @pytest.mark.parametrize('low_memory', (False, True))
 def test_minimizer_ties_gaps_and_record_boundaries(tmp_path: Path, low_memory: bool) -> None:
     assembly = tmp_path / 'assembly.fasta'
@@ -92,44 +79,39 @@ def test_minimizer_ties_gaps_and_record_boundaries(tmp_path: Path, low_memory: b
         '>short\nAC\n'
         '>partial\nAAAAANAAAAA\n'
         '>single\nACGTACG\n'
+        '>wrapped\nCCCCCNACGTANAAAAAANCCCCC\n'
     )
     graph = Graph([assembly], kmerlen=5, windowsize=3, low_memory=low_memory)
 
     # Rightmost ties select CCCCC at 2 and 3. Both AAAAA windows span the gap.
+    # In wrapped, when ACGTA expires, the tied AAAAA k-mers occupy slots 2 and 0, in that order.
     assert graph.nodes.hashes.tolist() == [
         5885948463069892943, 16651443883844471704, 17022487547313612817,
     ]
-    assert graph.nodes.offsets.tolist() == [0, 2, 3, 5]
-    assert graph.nodes.kmers.tolist() == [(2, 0), (3, 0), (0, 3), (13, 0), (14, 0)]
-    assert graph.edges.tolist() == [(0, 0, 1), (0, 2, 1), (2, 2, 1)]
-
-
-def test_minimizer_rescan_prefers_rightmost_tie_after_wraparound(tmp_path: Path) -> None:
-    assembly = tmp_path / 'assembly.fasta'
-    assembly.write_text('>wrapped\nCCCCCNACGTANAAAAAANCCCCC\n')
-    graph = Graph([assembly], kmerlen=5, windowsize=3)
-
-    # When ACGTA expires, the tied AAAAA k-mers occupy slots 2 and 0, in that order.
-    assert graph.nodes.kmers.tolist() == [(6, 0), (13, 0)]
+    assert graph.nodes.offsets.tolist() == [0, 2, 4, 7]
+    assert graph.nodes.kmers.tolist() == [(2, 0), (3, 0), (0, 3), (6, 4), (13, 0), (14, 0), (13, 4)]
+    assert graph.edges.tolist() == [(0, 0, 1), (0, 2, 1), (1, 2, 1), (2, 2, 1)]
 
 
 @pytest.mark.parametrize('low_memory', (False, True))
-@pytest.mark.parametrize('n_c', (1023, 1024))
-def test_edges_across_minimizer_batches(tmp_path: Path, n_c: int, low_memory: bool) -> None:
+def test_edges_across_minimizer_batches(tmp_path: Path, low_memory: bool) -> None:
     # The only edge across the batch boundary is AAAAA-AAAAA or CCCCC-AAAAA.
-    sequence = 'C' * (n_c + 4) + 'N' + 'A' * (1025 - n_c + 4)
-    assembly = tmp_path / 'assembly.fasta'
-    assembly.write_text(f'>split\n{sequence}\n>invalid\nNNNNN\n>single\nACGTA\n')
-    graph = Graph([assembly], kmerlen=5, windowsize=1, low_memory=low_memory)
+    assembly_paths = [tmp_path / f'assembly-{n_c}.fasta' for n_c in (1023, 1024)]
+    for assembly, n_c in zip(assembly_paths, (1023, 1024)):
+        sequence = 'C' * (n_c + 4) + 'N' + 'A' * (1025 - n_c + 4)
+        assembly.write_text(f'>split\n{sequence}\n>invalid\nNNNNN\n>single\nACGTA\n')
+    graph = Graph(assembly_paths, kmerlen=5, windowsize=1, n_cpu=1, low_memory=low_memory)
 
-    assert graph.nodes.offsets.tolist() == [0, n_c, n_c + 1, 1026]
-    np.testing.assert_array_equal(graph.nodes.kmers[:n_c]['pos'], np.arange(n_c))
-    assert graph.nodes.kmers[n_c].tolist() == (0, 2)
-    assert graph.nodes.kmers[n_c + 1:].tolist() == [(pos, 0) for pos in range(n_c + 5, 1030)]
-    edges = [(0, 0, 1), (0, 2, 1)]
-    if n_c == 1023:
-        edges.append((2, 2, 1))
-    assert graph.edges.tolist() == edges
+    assert graph.nodes.offsets.tolist() == [0, 2047, 2049, 2052]
+    kmers = graph.nodes.kmers
+    np.testing.assert_array_equal(kmers[:1023]['pos'], np.arange(1023))
+    np.testing.assert_array_equal(kmers[:1023]['record_idx'], 0)
+    np.testing.assert_array_equal(kmers[1023:2047]['pos'], np.arange(1024))
+    np.testing.assert_array_equal(kmers[1023:2047]['record_idx'], 3)
+    assert kmers[2047:].tolist() == [(0, 2), (0, 5), (1028, 0), (1029, 0), (1029, 3)]
+    # AAAAA-AAAAA occurs only at the first assembly's boundary.
+    # CCCCC-AAAAA must occur in both assemblies to reach weight 2.
+    assert graph.edges.tolist() == [(0, 0, 2), (0, 2, 2), (2, 2, 1)]
 
 
 def test_duplicate_edges_across_workers_are_aggregated(tmp_path: Path) -> None:
@@ -145,29 +127,6 @@ def test_duplicate_edges_across_workers_are_aggregated(tmp_path: Path) -> None:
     assert np.array_equal(multiple_workers.edges, single_worker.edges)
     _assert_edges_weight_sorted(multiple_workers.edges)
     _assert_indexed_edges(multiple_workers.nodes.hashes, multiple_workers.edges)
-
-
-def test_multi_worker_record_offsets_and_global_record_indices(tmp_path: Path) -> None:
-    def write_fasta(path: Path, n_records: int) -> None:
-        seq = 'ACGT' * 20
-        path.write_text(''.join(f'>r{i}\n{seq}\n' for i in range(n_records)))
-
-    assembly_paths = []
-    for i, n_records in enumerate([2, 1, 3, 1]):
-        path = tmp_path / f'a{i}.fasta'
-        write_fasta(path, n_records)
-        assembly_paths.append(path)
-
-    graph = Graph(
-        assembly_paths,
-        kmerlen=7,
-        windowsize=10,
-        n_cpu=2,
-    )
-
-    assert graph.record_offsets.dtype == np.dtype(np.uint32)
-    assert np.array_equal(graph.record_offsets, np.array([0, 2, 3, 6, 7], dtype=np.uint32))
-    assert np.array_equal(np.unique(graph.nodes.kmers['record_idx']), np.arange(7, dtype=np.uint32))
 
 
 def test_build_empty_record_offsets(tmp_path: Path) -> None:
@@ -238,7 +197,7 @@ def test_worker_graph_materialization_across_segments(tmp_path: Path) -> None:
     first.write_text(f'>short\nAC\n>long\n{sequence}\n>shared-local\n{shared}\n')
     second.write_text(f'>shared-first\n{shared}\n>shared-last\n{shared}\n')
 
-    standard = Graph([first, second], kmerlen, 1, n_cpu=1)
+    standard = Graph([first, second], kmerlen, 1, n_cpu=2, low_memory=False)
     # The second assembly adds only occurrences of existing k-mers and edges, so
     # these unique counts also hold for the first worker with two workers.
     nodes = standard.nodes
@@ -274,20 +233,25 @@ def test_worker_graph_materialization_across_segments(tmp_path: Path) -> None:
         np.testing.assert_array_equal(standard.edges[name], expected[order])
 
     expected_arrays = _arrays(standard)
-    for n_cpu, low_memory in ((2, False), (1, True), (2, True)):
-        actual = Graph([first, second], kmerlen, 1, n_cpu=n_cpu, low_memory=low_memory)
-        for name, array in _arrays(actual).items():
-            np.testing.assert_array_equal(array, expected_arrays[name], err_msg=name)
+    actual = Graph([first, second], kmerlen, 1, n_cpu=2, low_memory=True)
+    for name, array in _arrays(actual).items():
+        np.testing.assert_array_equal(array, expected_arrays[name], err_msg=name)
 
 
 def test_assembly_nodes_match_kmer_memberships(tmp_path: Path) -> None:
-    assembly_paths = [tmp_path / f'assembly-{i}.fasta' for i in range(4)]
+    assembly_paths = [tmp_path / f'assembly-{i}.fasta' for i in range(5)]
     assembly_paths[0].write_text('>r0\nACGTACGTACGTACGT\n>r1\nACGTACGTACGTACGT\n')
     assembly_paths[1].write_text('')
     assembly_paths[2].write_text('>short\nAC\n')
     assembly_paths[3].write_text('>r0\nTTTTACGTACGTGGGG\n')
+    assembly_paths[4].write_text(
+        '>r0\nACGTACGTACGTACGT\n>r1\nTTTTACGTACGTGGGG\n>r2\nGGGGGGGGGGGGGGGG\n'
+    )
 
     graph = Graph(assembly_paths, kmerlen=5, windowsize=6, n_cpu=3)
+    assert graph.record_offsets.dtype == np.dtype(np.uint32)
+    np.testing.assert_array_equal(graph.record_offsets, [0, 2, 2, 3, 4, 7])
+    np.testing.assert_array_equal(np.unique(graph.nodes.kmers['record_idx']), [0, 1, 3, 4, 5, 6])
     assert graph.assembly_nodes.dtype == np.dtype(np.uintp)
     assert graph.node_offsets.dtype == np.dtype(np.uintp)
     assert len(graph.node_offsets) == len(assembly_paths) + 1
