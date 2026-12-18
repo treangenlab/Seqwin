@@ -45,15 +45,8 @@ pybind11_add_module(_native
     vendor/nthash/src/kmer.cpp
 )
 
-target_include_directories(_native PRIVATE include src vendor vendor/nthash/include)
+target_include_directories(_native PRIVATE include src vendor)
 target_link_libraries(_native PRIVATE ZLIB::ZLIBSTATIC)
-
-# GCC 8's libstdc++ keeps std::filesystem symbols in a separate library.
-# Without this, the extension can compile but fail to import with unresolved
-# std::filesystem symbols such as std::filesystem::file_size.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
-    target_link_libraries(_native PRIVATE stdc++fs)
-endif()
 
 target_compile_definitions(_native PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES)
 
