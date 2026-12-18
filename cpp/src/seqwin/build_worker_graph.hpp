@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,8 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
+#include "seqwin/minimizer.hpp"
+#include "utils/fasta_reader.hpp"
 
 namespace seqwin::internal {
 
@@ -117,6 +120,48 @@ struct WorkerGraph {
     /** Global index one past the last assembly assigned to this worker. */
     std::size_t assembly_stop = 0;
 };
+
+/**
+ * @brief Traverse a range of assemblies in input order.
+ *
+ * Record indices start at `record_start`.
+ *
+ * `visit_record` is called for each FASTA record.
+ * `finish_assembly` is called after processing each assembly, including empty assemblies.
+ */
+template <typename VisitRecord, typename FinishAssembly>
+void traverse_assemblies(
+    const std::vector<std::string>& assembly_paths,
+    std::size_t kmerlen,
+    std::size_t windowsize,
+    std::size_t assembly_start,
+    std::size_t assembly_stop,
+    std::uint32_t record_start,
+    VisitRecord&& visit_record,
+    FinishAssembly&& finish_assembly
+) {
+    MinimizerGenerator generator(kmerlen, windowsize);
+    std::uint32_t record_idx = record_start;
+    for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
+        const auto& path = assembly_paths[assembly_idx];
+        const auto records = read_fasta(path);
+
+        for (const auto& record : records) {
+            if (record_idx == std::numeric_limits<std::uint32_t>::max()) {
+                throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
+            }
+            if (record.sequence.size() > std::numeric_limits<std::uint32_t>::max()) {
+                throw std::runtime_error(
+                    "Sequence length exceeds uint32 range for record " +
+                    record.id + " in assembly " + path
+                );
+            }
+            visit_record(assembly_idx, record_idx, record.sequence, generator);
+            ++record_idx;
+        }
+        finish_assembly(assembly_idx, record_idx);
+    }
+}
 
 /**
  * @brief Build the worker-local portion of a k-mer graph.

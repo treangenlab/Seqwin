@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -15,7 +14,6 @@
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
 #include "seqwin/minimizer.hpp"
-#include "utils/fasta_reader.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -64,29 +62,26 @@ WorkerGraph build_worker_graph(
     graph.assembly_stop = assembly_stop;
 
     // Accumulate the worker-local graph
-    MinimizerGenerator generator(kmerlen, windowsize);
     RawKmers raw_kmers;
     NodeMap node_map;
     EdgeMap edge_map;
-    std::uint32_t record_idx = 0;
-    for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
-        const auto assembly_idx_u32 = static_cast<std::uint32_t>(assembly_idx);
-        auto records = read_fasta(assembly_paths[assembly_idx]);
-
-        if (records.size() > std::numeric_limits<std::uint32_t>::max() - record_idx) {
-            throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
-        }
-        for (const auto& record : records) {
-            if (record.sequence.size() > std::numeric_limits<std::uint32_t>::max()) {
-                throw std::runtime_error(
-                    "Sequence length exceeds uint32 range for record " +
-                    record.id + " in assembly " + assembly_paths[assembly_idx]);
-            }
-
+    traverse_assemblies(
+        assembly_paths,
+        kmerlen,
+        windowsize,
+        assembly_start,
+        assembly_stop,
+        0,
+        [&](std::size_t assembly_idx,
+            std::uint32_t record_idx,
+            const std::string& sequence,
+            MinimizerGenerator& generator
+        ) {
+            const auto assembly_idx_u32 = static_cast<std::uint32_t>(assembly_idx);
             // Compute k-mers for the current record
             std::uint64_t previous_hash = 0;
             bool has_previous = false;
-            generator.for_each_batch(record.sequence, [&](ArrayView<Minimizer> batch) {
+            generator.for_each_batch(sequence, [&](ArrayView<Minimizer> batch) {
                 for (const auto& m : batch) {
                     if (!low_memory) {
                         raw_kmers.emplace_back(m.hash, m.pos, record_idx);
@@ -112,10 +107,11 @@ WorkerGraph build_worker_graph(
                     has_previous = true;
                 }
             });
-            ++record_idx;
+        },
+        [&](std::size_t assembly_idx, std::uint32_t record_stop) {
+            graph.record_offsets[assembly_idx - assembly_start + 1] = record_stop;
         }
-        graph.record_offsets[assembly_idx - assembly_start + 1] = record_idx;
-    }
+    );
     graph.n_nodes = node_map.size();
     // Release edge_map buckets first to reduce peak memory
     graph.edges = std::move(edge_map).extract_and_release();

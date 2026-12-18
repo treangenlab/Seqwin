@@ -13,7 +13,6 @@
 #include "seqwin/graph.hpp"
 #include "seqwin/merge_worker_graphs.hpp"
 #include "seqwin/minimizer.hpp"
-#include "utils/fasta_reader.hpp"
 #include "utils/logging.hpp"
 #include "utils/memory.hpp"
 #include "utils/thread_pool.hpp"
@@ -45,23 +44,25 @@ Array<Kmer> recompute_kmers(
     pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
         const auto& worker_graph = graphs[worker_id];
         auto& hash_to_cursor = kmer_maps[worker_id];
-        MinimizerGenerator generator(kmerlen, windowsize);
-        for (
-            std::size_t assembly_idx = worker_graph.assembly_start;
-            assembly_idx < worker_graph.assembly_stop;
-            ++assembly_idx
-        ) {
-            auto records = read_fasta(assembly_paths[assembly_idx]);
-            std::uint32_t record_idx = graph.record_offsets[assembly_idx];
-
-            for (const auto& record : records) {
-                if (record.sequence.size() > std::numeric_limits<std::uint32_t>::max()) {
+        traverse_assemblies(
+            assembly_paths,
+            kmerlen,
+            windowsize,
+            worker_graph.assembly_start,
+            worker_graph.assembly_stop,
+            graph.record_offsets[worker_graph.assembly_start],
+            [&](std::size_t assembly_idx,
+                std::uint32_t record_idx,
+                const std::string& sequence,
+                MinimizerGenerator& generator
+            ) {
+                if (record_idx >= graph.record_offsets[assembly_idx + 1]) {
                     throw std::runtime_error(
-                        "Sequence length exceeds uint32 range for record " +
-                        record.id + " in assembly " + assembly_paths[assembly_idx]);
+                        "Low-memory k-mer recomputation found a different FASTA record range in " +
+                        assembly_paths[assembly_idx]
+                    );
                 }
-
-                generator.for_each_batch(record.sequence, [&](ArrayView<Minimizer> batch) {
+                generator.for_each_batch(sequence, [&](ArrayView<Minimizer> batch) {
                     for (const auto& m : batch) {
                         auto it = hash_to_cursor.find(m.hash);
                         if (it == hash_to_cursor.end()) {
@@ -72,9 +73,16 @@ Array<Kmer> recompute_kmers(
                         kmers[it->second++] = Kmer{m.pos, record_idx};
                     }
                 });
-                ++record_idx;
+            },
+            [&](std::size_t assembly_idx, std::uint32_t record_stop) {
+                if (record_stop != graph.record_offsets[assembly_idx + 1]) {
+                    throw std::runtime_error(
+                        "Low-memory k-mer recomputation found a different FASTA record range in " +
+                        assembly_paths[assembly_idx]
+                    );
+                }
             }
-        }
+        );
         KmerMap{}.swap(hash_to_cursor);
     });
 
