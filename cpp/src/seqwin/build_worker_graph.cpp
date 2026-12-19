@@ -1,8 +1,8 @@
 #include "seqwin/build_worker_graph.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -10,11 +10,10 @@
 
 #include <ankerl/huge_page_allocator.h>
 #include <ankerl/unordered_dense.h>
-#include <btllib/minimizer.hpp>
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
-#include "utils/fasta_reader.hpp"
+#include "seqwin/minimizer.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -66,54 +65,53 @@ WorkerGraph build_worker_graph(
     RawKmers raw_kmers;
     NodeMap node_map;
     EdgeMap edge_map;
-    std::uint32_t record_idx = 0;
-    for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
-        const auto assembly_idx_u32 = static_cast<std::uint32_t>(assembly_idx);
-        auto records = read_fasta(assembly_paths[assembly_idx]);
-
-        if (records.size() > std::numeric_limits<std::uint32_t>::max() - record_idx) {
-            throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
-        }
-        for (const auto& record : records) {
-            if (record.sequence.size() > std::numeric_limits<std::uint32_t>::max()) {
-                throw std::runtime_error(
-                    "Sequence length exceeds uint32 range for record " +
-                    record.id + " in assembly " + assembly_paths[assembly_idx]);
-            }
-
+    traverse_assemblies(
+        assembly_paths,
+        kmerlen,
+        windowsize,
+        assembly_start,
+        assembly_stop,
+        0,
+        [&](std::size_t assembly_idx,
+            std::uint32_t record_idx,
+            const std::string& sequence,
+            MinimizerGenerator& generator
+        ) {
+            const auto assembly_idx_u32 = static_cast<std::uint32_t>(assembly_idx);
             // Compute k-mers for the current record
-            const auto mins = btllib::minimize_sequence(record.sequence, kmerlen, windowsize);
-            for (const auto& m : mins) {
-                if (!low_memory) {
-                    raw_kmers.emplace_back(
-                        m.out_hash, static_cast<std::uint32_t>(m.pos), record_idx
-                    );
+            std::uint64_t previous_hash = 0;
+            bool has_previous = false;
+            generator.for_each_batch(sequence, [&](ArrayView<Minimizer> batch) {
+                for (const auto& m : batch) {
+                    if (!low_memory) {
+                        raw_kmers.emplace_back(m.hash, m.pos, record_idx);
+                    }
+                    // Count k-mers by hash
+                    auto node_it = node_map.try_emplace(m.hash, 0).first;
+                    ++node_it->second;
+                    ++graph.n_kmers;
                 }
-                // Count k-mers by hash
-                auto node_it = node_map.try_emplace(m.out_hash, 0).first;
-                ++node_it->second;
-                ++graph.n_kmers;
-            }
-            ++record_idx;
 
-            // Add undirected edges between consecutive k-mers
-            for (std::size_t i = 0; i + 1 < mins.size(); ++i) {
-                auto u = mins[i].out_hash;
-                auto v = mins[i + 1].out_hash;
-                if (v < u) {
-                    std::swap(u, v);
+                // Add undirected edges between consecutive k-mers
+                for (const auto& m : batch) {
+                    if (has_previous) {
+                        const EdgeKey key = std::minmax(previous_hash, m.hash);
+                        auto edge_it = edge_map.try_emplace(key).first;
+                        // Count each edge at most once per assembly
+                        if (edge_it->second.last_seen_assembly != assembly_idx_u32) {
+                            ++edge_it->second.weight;
+                            edge_it->second.last_seen_assembly = assembly_idx_u32;
+                        }
+                    }
+                    previous_hash = m.hash;
+                    has_previous = true;
                 }
-                const EdgeKey key{u, v};
-                auto edge_it = edge_map.try_emplace(key).first;
-                // Count each edge at most once per assembly
-                if (edge_it->second.last_seen_assembly != assembly_idx_u32) {
-                    ++edge_it->second.weight;
-                    edge_it->second.last_seen_assembly = assembly_idx_u32;
-                }
-            }
+            });
+        },
+        [&](std::size_t assembly_idx, std::uint32_t record_stop) {
+            graph.record_offsets[assembly_idx - assembly_start + 1] = record_stop;
         }
-        graph.record_offsets[assembly_idx - assembly_start + 1] = record_idx;
-    }
+    );
     graph.n_nodes = node_map.size();
     // Release edge_map buckets first to reduce peak memory
     graph.edges = std::move(edge_map).extract_and_release();
