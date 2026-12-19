@@ -144,9 +144,7 @@ void traverse_assemblies(
     std::uint32_t record_idx = record_start;
     for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
         const auto& path = assembly_paths[assembly_idx];
-        const auto records = read_fasta(path);
-
-        for (const auto& record : records) {
+        stream_fasta(path, [&](const FastaRecord& record) {
             if (record_idx == std::numeric_limits<std::uint32_t>::max()) {
                 throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
             }
@@ -158,7 +156,7 @@ void traverse_assemblies(
             }
             visit_record(assembly_idx, record_idx, record.sequence, generator);
             ++record_idx;
-        }
+        });
         finish_assembly(assembly_idx, record_idx);
     }
 }

@@ -35,12 +35,11 @@ bool is_ascii_whitespace_only(std::string_view text) {
 }
 
 template<typename NextLine>
-std::vector<FastaRecord> read_fasta_core(
+void read_fasta_core(
     const std::string& path,
+    const std::function<void(FastaRecord&&)>& visit,
     NextLine&& next_line
 ) {
-    std::vector<FastaRecord> records;
-
     std::string_view line;
     FastaRecord current;
     bool have_current = false;
@@ -54,7 +53,7 @@ std::vector<FastaRecord> read_fasta_core(
                 path + " at line " + std::to_string(header_line)
             );
         }
-        records.push_back(std::move(current));
+        visit(std::move(current));
     };
 
     while (next_line(line)) {
@@ -81,7 +80,6 @@ std::vector<FastaRecord> read_fasta_core(
         if (line[0] == '>') {
             if (have_current) {
                 finish_record();
-                current = FastaRecord{};
             }
             current.id = extract_id(line.substr(1));
             if (current.id.empty()) {
@@ -124,18 +122,19 @@ std::vector<FastaRecord> read_fasta_core(
     if (have_current) {
         finish_record();
     }
-
-    return records;
 }
 
-std::vector<FastaRecord> read_plain_fasta(const std::string& path) {
+void read_plain_fasta(
+    const std::string& path,
+    const std::function<void(FastaRecord&&)>& visit
+) {
     std::ifstream in(path);
     if (!in) {
         throw std::runtime_error("Unable to open FASTA: " + path);
     }
 
     std::string line_storage;
-    return read_fasta_core(path, [&](std::string_view& line) -> bool {
+    read_fasta_core(path, visit, [&](std::string_view& line) -> bool {
         if (!std::getline(in, line_storage)) {
             if (in.bad() || !in.eof()) {
                 throw std::runtime_error("FASTA read error: " + path);
@@ -147,7 +146,10 @@ std::vector<FastaRecord> read_plain_fasta(const std::string& path) {
     });
 }
 
-std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
+void read_gz_fasta(
+    const std::string& path,
+    const std::function<void(FastaRecord&&)>& visit
+) {
     gzFile raw_gz = gzopen(path.c_str(), "rbG");
     if (raw_gz == nullptr) {
         throw std::runtime_error("Unable to open gzip FASTA: " + path);
@@ -197,7 +199,7 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
         carry.append(buf.data(), static_cast<std::size_t>(bytes));
     };
 
-    auto records = read_fasta_core(path, [&](std::string_view& line) -> bool {
+    read_fasta_core(path, visit, [&](std::string_view& line) -> bool {
         for (;;) {
             if (line_start > gz_read_buf_size && line_start >= carry.size() / 2) {
                 carry.erase(0, line_start);
@@ -251,7 +253,6 @@ std::vector<FastaRecord> read_gz_fasta(const std::string& path) {
             zError(status)
         );
     }
-    return records;
 }
 
 bool is_gzip_fasta(std::string_view path) {
@@ -266,11 +267,23 @@ bool is_gzip_fasta(std::string_view path) {
 
 } // namespace
 
-std::vector<FastaRecord> read_fasta(const std::string& path) {
+void stream_fasta(
+    const std::string& path,
+    const std::function<void(FastaRecord&&)>& visit
+) {
     if (is_gzip_fasta(path)) {
-        return read_gz_fasta(path);
+        read_gz_fasta(path, visit);
+    } else {
+        read_plain_fasta(path, visit);
     }
-    return read_plain_fasta(path);
+}
+
+std::vector<FastaRecord> read_fasta(const std::string& path) {
+    std::vector<FastaRecord> records;
+    stream_fasta(path, [&](FastaRecord&& record) {
+        records.push_back(std::move(record));
+    });
+    return records;
 }
 
 } // namespace seqwin::internal

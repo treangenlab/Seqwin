@@ -1,3 +1,4 @@
+import gzip
 from pathlib import Path
 
 import numpy as np
@@ -96,10 +97,12 @@ def test_minimizer_ties_gaps_and_record_boundaries(tmp_path: Path, low_memory: b
 @pytest.mark.parametrize('low_memory', (False, True))
 def test_edges_across_minimizer_batches(tmp_path: Path, low_memory: bool) -> None:
     # The only edge across the batch boundary is AAAAA-AAAAA or CCCCC-AAAAA.
-    assembly_paths = [tmp_path / f'assembly-{n_c}.fasta' for n_c in (1023, 1024)]
+    assembly_paths = [tmp_path / 'assembly-1023.fasta', tmp_path / 'assembly-1024.fasta.gz']
     for assembly, n_c in zip(assembly_paths, (1023, 1024)):
         sequence = 'C' * (n_c + 4) + 'N' + 'A' * (1025 - n_c + 4)
-        assembly.write_text(f'>split\n{sequence}\n>invalid\nNNNNN\n>single\nACGTA\n')
+        opener = gzip.open if assembly.suffix == '.gz' else open
+        with opener(assembly, 'wt') as out:
+            out.write(f'>split\n{sequence}\n>invalid\nNNNNN\n>single\nACGTA\n')
     graph = Graph(assembly_paths, kmerlen=5, windowsize=1, n_cpu=1, low_memory=low_memory)
 
     assert graph.nodes.offsets.tolist() == [0, 2047, 2049, 2052]
