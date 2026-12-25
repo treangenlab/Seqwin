@@ -1,8 +1,10 @@
 #pragma once
 
 #include <charconv>
+#include <ios>
 #include <limits>
 #include <locale>
+#include <ostream>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -20,7 +22,7 @@ enum class LogLevel {
     CRITICAL = 50
 };
 
-namespace internal {
+namespace utils {
 
 void append_grouped_integer(
     std::ostream& message,
@@ -52,7 +54,7 @@ void append_log_arg(
     }
 }
 
-} // namespace internal
+} // namespace utils
 
 /**
  * @brief Concatenate arguments and log them through Python's logging module.
@@ -69,8 +71,8 @@ void log_python(
     std::ostringstream message;
     message.imbue(std::locale::classic());
     message << std::boolalpha;
-    (internal::append_log_arg(message, args), ...);
-    internal::emit_python_log(level, message.str());
+    (utils::append_log_arg(message, args), ...);
+    utils::emit_python_log(level, message.str());
 }
 
 /**

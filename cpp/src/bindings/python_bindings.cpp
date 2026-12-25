@@ -1,5 +1,6 @@
 #include "bindings/python_bindings.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -10,8 +11,8 @@
 #include <pybind11/stl.h>
 
 #include "bindings/python_classes.hpp"
-#include "seqwin/query.hpp"
 #include "seqwin/graph.hpp"
+#include "seqwin/query.hpp"
 #include "utils/fasta_reader.hpp"
 
 namespace py = pybind11;
@@ -88,9 +89,9 @@ PYBIND11_MODULE(_native, m) {
         })
         .attr("__module__") = public_module;
 
-    py::class_<seqwin::internal::FastaRecord>(m, "FastaRecord")
-        .def_readonly("id", &seqwin::internal::FastaRecord::id)
-        .def_readonly("sequence", &seqwin::internal::FastaRecord::sequence)
+    py::class_<seqwin::utils::FastaRecord>(m, "FastaRecord")
+        .def_readonly("id", &seqwin::utils::FastaRecord::id)
+        .def_readonly("sequence", &seqwin::utils::FastaRecord::sequence)
         .attr("__module__") = public_module;
 
     bind_python_classes(m);
@@ -99,7 +100,7 @@ PYBIND11_MODULE(_native, m) {
         [](const py::object& path) {
             const auto assembly_path = normalize_path(path);
             py::gil_scoped_release release;
-            return seqwin::internal::read_fasta(assembly_path);
+            return seqwin::utils::read_fasta(assembly_path);
         },
         py::arg("path")
     );

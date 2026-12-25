@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "seqwin/array.hpp"
 #include "seqwin/query_internals.hpp"
 #include "utils/logging.hpp"
+#include "utils/thread_pool.hpp"
 
 namespace seqwin {
 namespace {
@@ -138,7 +140,7 @@ QueryResults query(
         config,
         results
     );
-    internal::ThreadPool pool(config.n_cpu);
+    utils::ThreadPool pool(config.n_cpu);
 
     log_python("- Calculating target prevalence of graph nodes...");
     auto target_prevalences = internal::calculate_target_prevalences(

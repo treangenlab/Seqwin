@@ -53,7 +53,7 @@ KmerMaps merge_worker_graphs(
     Array<WorkerGraph>& graphs,
     std::size_t n_assemblies,
     Graph& graph,
-    ThreadPool& pool,
+    utils::ThreadPool& pool,
     bool low_memory
 );
 

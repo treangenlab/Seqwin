@@ -13,7 +13,7 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
-#include "seqwin/minimizer.hpp"
+#include "utils/minimizer.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -75,13 +75,13 @@ WorkerGraph build_worker_graph(
         [&](std::size_t assembly_idx,
             std::uint32_t record_idx,
             const std::string& sequence,
-            MinimizerGenerator& generator
+            utils::MinimizerGenerator& generator
         ) {
             const auto assembly_idx_u32 = static_cast<std::uint32_t>(assembly_idx);
             // Compute k-mers for the current record
             std::uint64_t previous_hash = 0;
             bool has_previous = false;
-            generator.for_each_batch(sequence, [&](ArrayView<Minimizer> batch) {
+            generator.for_each_batch(sequence, [&](ArrayView<utils::Minimizer> batch) {
                 for (const auto& m : batch) {
                     if (!low_memory) {
                         raw_kmers.emplace_back(m.hash, m.pos, record_idx);

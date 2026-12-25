@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <ios>
 #include <limits>
 #include <locale>
+#include <optional>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -16,9 +20,10 @@
 #include <ankerl/unordered_dense.h>
 
 #include "seqwin/array.hpp"
-#include "seqwin/shared_internals.hpp"
 #include "utils/fasta_reader.hpp"
 #include "utils/logging.hpp"
+#include "utils/radix_sort.hpp"
+#include "utils/thread_pool.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -194,7 +199,7 @@ std::optional<Signature> extract_worker(
         }
     }
     std::vector<KmerRange>().swap(ranges);
-    lsd_radix_sort<11>(sg_kmers, [](const SubgraphKmer& kmer) noexcept {
+    utils::lsd_radix_sort<11>(sg_kmers, [](const SubgraphKmer& kmer) noexcept {
         return (std::uint64_t{kmer.record_idx} << 32) | kmer.pos;
     });
     if (sg_kmers.back().record_idx >= record_offsets.back()) {
@@ -328,7 +333,7 @@ void fetch_signature_sequences(
     const std::string& fasta_path,
     const std::string& csv_path,
     std::size_t total_tar,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     struct RequestGroup {
         std::size_t assembly_idx;
@@ -357,10 +362,10 @@ void fetch_signature_sequences(
     log_python(
         "- Fetching signature sequences (", groups.size(), " assemblies to be loaded)..."
     );
-    Array<FastaRecord> fasta_records(signatures.size());
+    Array<utils::FastaRecord> fasta_records(signatures.size());
     pool.parallel_for(groups.size(), [&](std::size_t group_idx) {
         const auto& group = groups[group_idx];
-        const auto records = read_fasta(assembly_paths[group.assembly_idx]);
+        const auto records = utils::read_fasta(assembly_paths[group.assembly_idx]);
 
         for (const auto signature_idx : group.signature_indices) {
             const auto& sig = signatures[signature_idx];
@@ -439,7 +444,7 @@ std::vector<Signature> extract_signatures(
     double consec_kmer_mul,
     const std::optional<std::string>& fasta_path,
     const std::optional<std::string>& csv_path,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     if (subgraphs.empty()) {
         return {};

@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-namespace seqwin::internal {
+namespace seqwin::utils {
 
 /**
  * @brief A FASTA record.
@@ -43,4 +43,4 @@ void stream_fasta(
  */
 std::vector<FastaRecord> read_fasta(const std::string& path);
 
-} // namespace seqwin::internal
+} // namespace seqwin::utils

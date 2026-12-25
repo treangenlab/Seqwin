@@ -12,13 +12,11 @@
 #include "seqwin/build_worker_graph.hpp"
 #include "seqwin/graph.hpp"
 #include "seqwin/merge_worker_graphs.hpp"
-#include "seqwin/minimizer.hpp"
 #include "utils/logging.hpp"
-#include "utils/memory.hpp"
+#include "utils/minimizer.hpp"
 #include "utils/thread_pool.hpp"
 
 namespace seqwin {
-namespace internal {
 namespace {
 
 /**
@@ -31,10 +29,10 @@ Array<Kmer> recompute_kmers(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
-    KmerMaps& kmer_maps,
-    const Array<WorkerGraph>& graphs,
+    internal::KmerMaps& kmer_maps,
+    const Array<internal::WorkerGraph>& graphs,
     const Graph& graph,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     if (kmer_maps.size() != graphs.size()) {
         throw std::logic_error("Low-memory k-mer map count does not match worker graph count");
@@ -44,7 +42,7 @@ Array<Kmer> recompute_kmers(
     pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
         const auto& worker_graph = graphs[worker_id];
         auto& hash_to_cursor = kmer_maps[worker_id];
-        traverse_assemblies(
+        internal::traverse_assemblies(
             assembly_paths,
             kmerlen,
             windowsize,
@@ -54,7 +52,7 @@ Array<Kmer> recompute_kmers(
             [&](std::size_t assembly_idx,
                 std::uint32_t record_idx,
                 const std::string& sequence,
-                MinimizerGenerator& generator
+                utils::MinimizerGenerator& generator
             ) {
                 if (record_idx >= graph.record_offsets[assembly_idx + 1]) {
                     throw std::runtime_error(
@@ -62,7 +60,7 @@ Array<Kmer> recompute_kmers(
                         assembly_paths[assembly_idx]
                     );
                 }
-                generator.for_each_batch(sequence, [&](ArrayView<Minimizer> batch) {
+                generator.for_each_batch(sequence, [&](ArrayView<utils::Minimizer> batch) {
                     for (const auto& m : batch) {
                         auto it = hash_to_cursor.find(m.hash);
                         if (it == hash_to_cursor.end()) {
@@ -83,7 +81,7 @@ Array<Kmer> recompute_kmers(
                 }
             }
         );
-        KmerMap{}.swap(hash_to_cursor);
+        internal::KmerMap{}.swap(hash_to_cursor);
     });
 
     return kmers;
@@ -97,7 +95,10 @@ Array<Kmer> recompute_kmers(
  *
  * Requires k-mers within each node to be ordered by record index.
  */
-void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
+void build_assembly_nodes(
+    Graph& graph,
+    utils::ThreadPool& pool
+) {
     if (graph.record_offsets.empty()) {
         throw std::logic_error("Graph record offsets must not be empty");
     }
@@ -183,7 +184,6 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
 }
 
 } // namespace
-} // namespace internal
 
 Graph build(
     const std::vector<std::string>& assembly_paths,
@@ -210,7 +210,7 @@ Graph build(
     if (n_workers > internal::max_workers) {
         throw std::runtime_error("Number of workers exceeds worker-node range");
     }
-    internal::ThreadPool pool(n_workers);
+    utils::ThreadPool pool(n_workers);
     log_python("Building minimizer graph from ", n_assemblies, " assemblies...");
     log_python("- Parameters: k=", kmerlen, ", w=", windowsize, ", workers=", n_workers);
     if (low_memory) {
@@ -259,7 +259,7 @@ Graph build(
 
     if (low_memory) {
         log_python("- Recomputing minimizers from input assemblies...");
-        graph.nodes.kmers = internal::recompute_kmers(
+        graph.nodes.kmers = recompute_kmers(
             assembly_paths,
             kmerlen,
             windowsize,
@@ -271,7 +271,7 @@ Graph build(
     }
 
     log_python("- Building assembly-to-node index and calculating node prevalences...");
-    internal::build_assembly_nodes(graph, pool);
+    build_assembly_nodes(graph, pool);
 
     log_python("- Graph contains ", graph.nodes.kmers.size(), " minimizers");
     log_python("- Graph contains ", graph.nodes.size(), " nodes (unique minimizer hashes)");

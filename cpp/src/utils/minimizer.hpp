@@ -9,7 +9,7 @@
 
 #include "seqwin/array.hpp"
 
-namespace seqwin::internal {
+namespace seqwin::utils {
 
 /**
  * @brief Output hash and 0-based sequence position of a minimizer.
@@ -163,4 +163,4 @@ private:
     Array<Minimizer> batch_;
 };
 
-} // namespace seqwin::internal
+} // namespace seqwin::utils

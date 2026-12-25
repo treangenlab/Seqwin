@@ -17,6 +17,15 @@
 namespace seqwin::internal {
 
 /**
+ * @brief Half-open numerical index range [start, stop).
+ */
+template <typename T>
+struct IndexRange {
+    T start;
+    T stop;
+};
+
+/**
  * @brief Memory-efficient storage for accessing node target prevalence.
  *
  * Store the prevalence of each node in the smaller assembly group using
@@ -141,7 +150,7 @@ TargetPrevalences calculate_target_prevalences(
     ArrayView<bool> is_targets,
     std::size_t total_tar,
     std::size_t total_neg,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 );
 
 /**
@@ -172,7 +181,7 @@ GraphTopology prune_graph(
     double tar_weight,
     std::optional<std::size_t> n_tar_th,
     QueryResults& results,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 );
 
 /**
@@ -216,7 +225,7 @@ std::vector<Signature> extract_signatures(
     double consec_kmer_mul,
     const std::optional<std::string>& fasta_path,
     const std::optional<std::string>& csv_path,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 );
 
 } // namespace seqwin::internal

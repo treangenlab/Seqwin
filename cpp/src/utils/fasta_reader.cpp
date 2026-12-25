@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstddef>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -14,7 +15,7 @@
 
 #include <zlib.h>
 
-namespace seqwin::internal {
+namespace seqwin::utils {
 namespace {
 
 /** Size of each decompressed chunk read from zlib (256 KiB). */
@@ -286,4 +287,4 @@ std::vector<FastaRecord> read_fasta(const std::string& path) {
     return records;
 }
 
-} // namespace seqwin::internal
+} // namespace seqwin::utils

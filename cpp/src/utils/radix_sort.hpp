@@ -5,23 +5,13 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 #include "seqwin/array.hpp"
 #include "utils/thread_pool.hpp"
 
-namespace seqwin::internal {
-
-/**
- * @brief Half-open numerical index range [start, stop).
- */
-template <typename T>
-struct IndexRange {
-    T start;
-    T stop;
-};
+namespace seqwin::utils {
 
 /**
  * @brief Stable parallel LSD radix sort over an unsigned integral key.
@@ -203,4 +193,4 @@ void lsd_radix_sort(
     lsd_radix_sort<RadixBits>(values, key, true, pool);
 }
 
-} // namespace seqwin::internal
+} // namespace seqwin::utils

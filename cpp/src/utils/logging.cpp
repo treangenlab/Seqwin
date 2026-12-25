@@ -4,7 +4,7 @@
 
 namespace py = pybind11;
 
-namespace seqwin::internal {
+namespace seqwin::utils {
 
 void append_grouped_integer(
     std::ostream& message,
@@ -29,4 +29,4 @@ void emit_python_log(
     logger.attr("log")(static_cast<int>(level), message);
 }
 
-} // namespace seqwin::internal
+} // namespace seqwin::utils

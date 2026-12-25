@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-namespace seqwin::internal {
+namespace seqwin::utils {
 
 /**
  * @brief Simple fixed-size worker pool for parallel item and range processing.
@@ -262,4 +262,4 @@ private:
     bool stopping_ = false;
 };
 
-} // namespace seqwin::internal
+} // namespace seqwin::utils
