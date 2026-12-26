@@ -83,7 +83,7 @@ public:
         Fn&& fn
     ) {
         using FnType = std::decay_t<Fn>;
-        // MSVC fails to compile without static
+        // MSVC fails to compile without static (happened before migrating to C++20)
         static constexpr bool with_chunk_id = std::invocable<FnType&, std::size_t, std::size_t>;
         if (n_items == 0) {
             return;
@@ -106,18 +106,19 @@ public:
             return;
         }
 
-        auto item_fn = std::make_shared<FnType>(std::forward<Fn>(fn));
-        parallel_for_chunks(n_items, [item_fn](
+        FnType item_fn(std::forward<Fn>(fn));
+        auto chunk_fn = [&item_fn](
             std::size_t start, std::size_t stop, std::size_t chunk_id
         ) {
             for (std::size_t i = start; i < stop; ++i) {
                 if constexpr (with_chunk_id) {
-                    std::invoke(*item_fn, i, chunk_id);
+                    std::invoke(item_fn, i, chunk_id);
                 } else {
-                    std::invoke(*item_fn, i);
+                    std::invoke(item_fn, i);
                 }
             }
-        });
+        };
+        run_chunks(n_items, chunk_fn);
     }
 
     /**
@@ -156,53 +157,60 @@ public:
             return;
         }
 
-        const std::size_t n_chunks = std::min(n_workers_, n_items);
-        const std::size_t base = n_items / n_chunks;
-        const std::size_t rem = n_items % n_chunks;
-
-        auto shared_fn = std::make_shared<
-            std::function<void(std::size_t, std::size_t, std::size_t)>
-        >(std::forward<Fn>(fn));
-
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            cv_done_.wait(lock, [this]() { return pending_tasks_ == 0; });
-            tasks_.reserve(n_chunks);
-            current_exception_ = nullptr;
-            epoch_ += 1;
-            current_epoch_ = epoch_;
-            pending_tasks_ = 0;
-
-            for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
-                const std::size_t start = chunk_id * base + std::min(chunk_id, rem);
-                const std::size_t stop = start + base + (chunk_id < rem ? 1 : 0);
-                tasks_.push_back(Task{
-                    .start = start,
-                    .stop = stop,
-                    .chunk_id = chunk_id,
-                    .fn = shared_fn,
-                    .epoch = current_epoch_
-                });
-                ++pending_tasks_;
-            }
-            cv_job_.notify_all();
-        }
-
-        std::unique_lock<std::mutex> lock(mutex_);
-        cv_done_.wait(lock, [this]() { return pending_tasks_ == 0; });
-        if (current_exception_) {
-            std::rethrow_exception(current_exception_);
-        }
+        FnType chunk_fn(std::forward<Fn>(fn));
+        run_chunks(n_items, chunk_fn);
     }
 
 private:
-    struct Task {
-        std::size_t start;
-        std::size_t stop;
-        std::size_t chunk_id;
-        std::shared_ptr<std::function<void(std::size_t, std::size_t, std::size_t)>> fn;
-        std::size_t epoch;
+    struct Callback {
+        void* context;
+        void (*invoke)(void*, std::size_t, std::size_t, std::size_t);
     };
+
+    struct Job {
+        Callback callback;
+        std::size_t base;
+        std::size_t remainder;
+        std::size_t unclaimed;
+        std::size_t unfinished;
+        std::exception_ptr exception;
+    };
+
+    template <typename Fn>
+    void run_chunks(std::size_t n_items, Fn& fn) {
+        const std::size_t n_chunks = std::min(n_workers_, n_items);
+        Job job{
+            .callback = {
+                std::addressof(fn),
+                [](void* context, std::size_t start, std::size_t stop, std::size_t chunk_id) {
+                    auto& callback = *static_cast<Fn*>(context);
+                    if constexpr (std::is_pointer_v<Fn>) {
+                        // Preserve the empty-target behavior of the chunk API.
+                        if (callback == nullptr) {
+                            throw std::bad_function_call();
+                        }
+                    }
+                    std::invoke(callback, std::move(start), std::move(stop), std::move(chunk_id));
+                }
+            },
+            .base = n_items / n_chunks,
+            .remainder = n_items % n_chunks,
+            .unclaimed = n_chunks,
+            .unfinished = n_chunks,
+            .exception = {}
+        };
+
+        // The submitting thread keeps both the job and callable alive. Clearing
+        // job_ under the mutex after completion ends all worker access to them.
+        std::unique_lock<std::mutex> lock(mutex_);
+        job_ = &job;
+        cv_job_.notify_all();
+        cv_done_.wait(lock, [&job]() { return job.unfinished == 0; });
+        job_ = nullptr;
+        if (job.exception) {
+            std::rethrow_exception(job.exception);
+        }
+    }
 
     void stop_workers() {
         {
@@ -218,49 +226,41 @@ private:
     }
 
     void worker_loop() {
+        std::unique_lock<std::mutex> lock(mutex_);
         while (true) {
-            Task task;
-            {
-                std::unique_lock<std::mutex> lock(mutex_);
-                cv_job_.wait(lock, [this]() { return stopping_ || !tasks_.empty(); });
-                if (stopping_ && tasks_.empty()) {
-                    return;
-                }
-                task = std::move(tasks_.back());
-                tasks_.pop_back();
+            cv_job_.wait(lock, [this]() { return stopping_ || (job_ && job_->unclaimed != 0); });
+            if (stopping_) {
+                return;
             }
 
+            Job& job = *job_;
+            const std::size_t chunk_id = --job.unclaimed;
+            lock.unlock();
+
+            const std::size_t start = chunk_id * job.base + std::min(chunk_id, job.remainder);
+            const std::size_t stop = start + job.base + (chunk_id < job.remainder ? 1 : 0);
             try {
-                (*task.fn)(task.start, task.stop, task.chunk_id);
+                job.callback.invoke(job.callback.context, start, stop, chunk_id);
             } catch (...) {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (!current_exception_) {
-                    current_exception_ = std::current_exception();
+                std::lock_guard<std::mutex> exception_lock(mutex_);
+                if (!job.exception) {
+                    job.exception = std::current_exception();
                 }
             }
 
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (task.epoch == current_epoch_ && pending_tasks_ > 0) {
-                    --pending_tasks_;
-                    if (pending_tasks_ == 0) {
-                        cv_done_.notify_one();
-                    }
-                }
+            lock.lock();
+            if (--job.unfinished == 0) {
+                cv_done_.notify_one();
             }
         }
     }
 
     std::size_t n_workers_;
     std::vector<std::thread> workers_;
-    std::vector<Task> tasks_;
     std::mutex mutex_;
     std::condition_variable cv_job_;
     std::condition_variable cv_done_;
-    std::size_t pending_tasks_ = 0;
-    std::size_t epoch_ = 0;
-    std::size_t current_epoch_ = 0;
-    std::exception_ptr current_exception_;
+    Job* job_ = nullptr; // Published and cleared under mutex_
     bool stopping_ = false;
 };
 

@@ -67,8 +67,11 @@ void lsd_radix_sort(
     auto* src = values.data();
     const std::size_t n_chunks = std::min(pool.size(), n);
     Array<std::size_t> counts(n_chunks * max_bucket_count, 0);
-    Array<KeyType> chunk_ors(n_chunks);
-    Array<KeyType> chunk_ands(n_chunks);
+    struct ChunkBits {
+        KeyType bit_or;
+        KeyType bit_and;
+    };
+    Array<ChunkBits> chunk_bits(n_chunks);
 
     // Identify varying bits while counting the first digit
     pool.parallel_for_chunks(n, [&](std::size_t start, std::size_t stop, std::size_t chunk_id) {
@@ -81,15 +84,14 @@ void lsd_radix_sort(
             local_and &= value;
             ++local_counts[static_cast<std::size_t>(value & (max_bucket_count - 1))];
         }
-        chunk_ors[chunk_id] = local_or;
-        chunk_ands[chunk_id] = local_and;
+        chunk_bits[chunk_id] = {local_or, local_and};
     });
 
     KeyType key_or = 0;
     KeyType key_and = std::numeric_limits<KeyType>::max();
-    for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
-        key_or |= chunk_ors[chunk_id];
-        key_and &= chunk_ands[chunk_id];
+    for (const auto& bits : chunk_bits) {
+        key_or |= bits.bit_or;
+        key_and &= bits.bit_and;
     }
     const KeyType varying_bits = key_or ^ key_and;
     if (varying_bits == 0) {
