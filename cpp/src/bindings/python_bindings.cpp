@@ -1,19 +1,24 @@
 #include "bindings/python_bindings.hpp"
 
+#include <cerrno>
 #include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <pybind11/stl/filesystem.h>
 
 #include "bindings/python_classes.hpp"
 #include "seqwin/graph.hpp"
 #include "seqwin/query.hpp"
 #include "utils/fasta_reader.hpp"
+#include "utils/logging.hpp"
 
 namespace py = pybind11;
 
@@ -95,6 +100,29 @@ PYBIND11_MODULE(_native, m) {
         .attr("__module__") = public_module;
 
     bind_python_classes(m);
+
+    m.def("_config_logger",
+        [](const std::filesystem::path& file, bool verbose) {
+            const auto level = verbose ? seqwin::utils::LogLevel::DEBUG
+                                       : seqwin::utils::LogLevel::INFO;
+            try {
+                seqwin::utils::config_logger(file, level);
+            } catch (const std::filesystem::filesystem_error& error) {
+                const auto filename = py::str(py::cast(file));
+                errno = error.code().value();
+                PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, filename.ptr());
+                throw py::error_already_set();
+            }
+        },
+        py::arg("file"), py::arg("verbose")
+    );
+
+    m.def("_log",
+        [](int level, std::string_view message) {
+            seqwin::utils::log(static_cast<seqwin::utils::LogLevel>(level), message);
+        },
+        py::arg("level"), py::arg("message")
+    );
 
     m.def("read_fasta",
         [](const py::object& path) {

@@ -363,7 +363,7 @@ KmerMaps merge_nodes(
     Graph& graph,
     utils::ThreadPool& pool
 ) {
-    log_python(LogLevel::DEBUG, "- Merging worker nodes and materializing k-mers...");
+    utils::log(utils::LogLevel::DEBUG, "- Merging worker nodes and materializing k-mers...");
     auto& nodes = graph.nodes;
     const auto& record_offsets = graph.record_offsets;
 
@@ -412,7 +412,7 @@ KmerMaps merge_nodes(
     Graph& graph,
     utils::ThreadPool& pool
 ) {
-    log_python(LogLevel::DEBUG, "- Merging worker nodes and constructing k-mer maps...");
+    utils::log(utils::LogLevel::DEBUG, "- Merging worker nodes and constructing k-mer maps...");
     auto& nodes = graph.nodes;
 
     const std::size_t n_workers = graphs.size();
@@ -602,17 +602,17 @@ KmerMaps merge_worker_graphs_impl(
     Graph& graph,
     utils::ThreadPool& pool
 ) {
-    log_python(LogLevel::DEBUG, "- Materializing worker nodes and edges...");
+    utils::log(utils::LogLevel::DEBUG, "- Materializing worker nodes and edges...");
     auto [worker_nodes, worker_edges] = materialize_worker_arrays<WorkerNodeT>(graphs, pool);
 
-    log_python(LogLevel::DEBUG, "- Preparing to merge worker nodes...");
+    utils::log(utils::LogLevel::DEBUG, "- Preparing to merge worker nodes...");
     auto chunks = prepare_node_chunks(worker_nodes, graphs.size(), graph.nodes.hashes, pool);
-    log_python(LogLevel::DEBUG, "- Found ", graph.nodes.size(), " unique nodes");
+    utils::logf(utils::LogLevel::DEBUG, "- Found {:L} unique nodes", graph.nodes.size());
 
     // Merge edges as soon as `Nodes::hashes` is built to reduce peak memory
-    log_python(LogLevel::DEBUG, "- Merging worker edges...");
+    utils::log(utils::LogLevel::DEBUG, "- Merging worker edges...");
     graph.edges = merge_edges(worker_edges, graph.nodes.hashes, pool);
-    log_python(LogLevel::DEBUG, "- Found ", graph.edges.size(), " unique edges");
+    utils::logf(utils::LogLevel::DEBUG, "- Found {:L} unique edges", graph.edges.size());
 
     return merge_nodes(worker_nodes, chunks, graphs, graph, pool);
 }
