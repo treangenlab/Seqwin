@@ -1,6 +1,7 @@
 #include "seqwin/merge_worker_graphs.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -193,7 +194,7 @@ std::pair<Array<WorkerNodeT>, Array<WorkerEdge>> materialize_worker_arrays(
     Array<WorkerGraph>& graphs,
     utils::ThreadPool& pool
 ) {
-    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNode>;
+    static constexpr bool low_memory = std::same_as<WorkerNodeT, WorkerNode>;
 
     Array<std::size_t> node_offsets(graphs.size() + 1);
     Array<std::size_t> edge_offsets(graphs.size() + 1);
@@ -253,7 +254,7 @@ Array<NodeChunk> prepare_node_chunks(
         hashes.reset();
         return {};
     }
-    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNode>;
+    static constexpr bool low_memory = std::same_as<WorkerNodeT, WorkerNode>;
 
     // Stable sort keeps each hash run in worker order
     // Workers process assembly ranges in order, so the k-mers of
@@ -497,7 +498,7 @@ Array<Edge> merge_edges(
     ) {
         auto* begin = worker_edges.data() + start;
         const auto* end = worker_edges.data() + stop;
-        const auto* hash = std::lower_bound(hashes.begin(), hashes.end(), begin->second);
+        const auto* hash = std::ranges::lower_bound(hashes, begin->second);
 
         for (auto* edge = begin; edge != end; ++edge) {
             edge->second = convert_endpoint(edge->second, hash);
@@ -514,7 +515,7 @@ Array<Edge> merge_edges(
     ) {
         auto* begin = worker_edges.data() + start;
         const auto* end = worker_edges.data() + stop;
-        const auto* hash = std::lower_bound(hashes.begin(), hashes.end(), begin->first);
+        const auto* hash = std::ranges::lower_bound(hashes, begin->first);
 
         // Compacted edges are written to the prefix of this chunk
         auto* write = begin;
@@ -576,9 +577,9 @@ Array<Edge> merge_edges(
             edges.data() + chunk.offset,
             [](const WorkerEdge& edge) {
                 return Edge{
-                    static_cast<std::size_t>(edge.first),
-                    static_cast<std::size_t>(edge.second),
-                    edge.weight
+                    .first = static_cast<std::size_t>(edge.first),
+                    .second = static_cast<std::size_t>(edge.second),
+                    .weight = edge.weight
                 };
             }
         );

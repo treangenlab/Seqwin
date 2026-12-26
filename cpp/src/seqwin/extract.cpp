@@ -142,9 +142,6 @@ std::optional<Signature> extract_worker(
     std::vector<KmerRange> ranges;
     ranges.reserve(subgraph.size());
     std::size_t n_kmers = 0;
-    const auto before_record = [](const Kmer& kmer, std::uint32_t record_idx) {
-        return kmer.record_idx < record_idx;
-    };
     for (const auto node_idx : subgraph) {
         if (offsets.empty() || node_idx >= offsets.size() - 1) {
             throw std::invalid_argument("subgraph node index is out of bounds");
@@ -154,8 +151,8 @@ std::optional<Signature> extract_worker(
         if (start >= stop || stop > kmers.size()) {
             throw std::invalid_argument("Node k-mer range is invalid");
         }
-        const auto* begin = kmers.begin() + start;
-        const auto* end = kmers.begin() + stop;
+        const auto* begin = kmers.data() + start;
+        const auto* end = kmers.data() + stop;
         if (
             begin->record_idx < record_offsets.front() ||
             (end - 1)->record_idx >= record_offsets.back()
@@ -171,11 +168,11 @@ std::optional<Signature> extract_worker(
             if (record_stop <= begin->record_idx) {
                 continue;
             }
-            const auto* range_begin = std::lower_bound(
-                begin, end, record_start, before_record
+            const auto* range_begin = std::ranges::lower_bound(
+                begin, end, record_start, {}, &Kmer::record_idx
             );
-            const auto* range_end = std::lower_bound(
-                range_begin, end, record_stop, before_record
+            const auto* range_end = std::ranges::lower_bound(
+                range_begin, end, record_stop, {}, &Kmer::record_idx
             );
             if (range_begin != range_end) {
                 ranges.push_back({node_idx, range_begin, range_end});
@@ -212,10 +209,8 @@ std::optional<Signature> extract_worker(
     OrderMap::key_type order;
     const double max_gap = consec_kmer_mul * windowsize;
     // Locate the assembly containing the first occurrence, skipping empty assemblies
-    std::size_t assembly_idx = std::upper_bound(
-        record_offsets.begin(),
-        record_offsets.end(),
-        sg_kmers.front().record_idx
+    std::size_t assembly_idx = std::ranges::upper_bound(
+        record_offsets, sg_kmers.front().record_idx
     ) - record_offsets.begin() - 1;
     const auto* sg_kmers_end = sg_kmers.data() + sg_kmers.size();
     for (const auto* begin = sg_kmers.data(); begin < sg_kmers_end;) {
@@ -262,7 +257,7 @@ std::optional<Signature> extract_worker(
             order.begin(), order.end(), order.rbegin(), order.rend()
         );
         if (!is_forward) {
-            std::reverse(order.begin(), order.end());
+            std::ranges::reverse(order);
         }
         // try_emplace moves the buffer only for a new key
         auto& cnt = order_counts.try_emplace(std::move(order)).first->second;
@@ -313,14 +308,14 @@ std::optional<Signature> extract_worker(
     }
 
     return Signature{
-        subgraph_idx,
-        rep_cnt.count(),
-        run.assembly_idx,
-        run.begin->record_idx - record_offsets[run.assembly_idx],
-        start,
-        stop,
-        rep_order.size(),
-        run.n_repeats
+        .subgraph_idx = subgraph_idx,
+        .n_tar = rep_cnt.count(),
+        .assembly_idx = run.assembly_idx,
+        .record_idx = run.begin->record_idx - record_offsets[run.assembly_idx],
+        .start = start,
+        .stop = stop,
+        .n_kmers = rep_order.size(),
+        .n_repeats = run.n_repeats
     };
 }
 
@@ -380,9 +375,8 @@ void fetch_signature_sequences(
             out.id = std::to_string(sig.assembly_idx) + "-" + record.id + "-" +
                      std::to_string(sig.start) + ":" + std::to_string(sig.stop);
             out.sequence = record.sequence.substr(sig.start, sig.stop - sig.start);
-            std::transform(
-                out.sequence.begin(),
-                out.sequence.end(),
+            std::ranges::transform(
+                out.sequence,
                 out.sequence.begin(),
                 [](unsigned char base) {
                     return static_cast<char>(std::toupper(base));

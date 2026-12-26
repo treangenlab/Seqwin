@@ -137,21 +137,21 @@ PYBIND11_MODULE(_native, m) {
             const auto is_targets_view = view_numpy<bool>(is_targets);
 
             seqwin::QueryConfig config{
-                kmerlen,
-                windowsize,
-                tar_weight,
-                neg_rank,
-                min_len,
-                max_len,
-                edge_weight_th_mul,
-                n_tar_th,
-                n_neg_th,
-                min_nodes_floor,
-                max_nodes_cap,
-                consec_kmer_mul,
-                n_cpu,
-                fasta_path,
-                csv_path
+                .kmerlen = kmerlen,
+                .windowsize = windowsize,
+                .tar_weight = tar_weight,
+                .neg_rank = neg_rank,
+                .min_len = min_len,
+                .max_len = max_len,
+                .edge_weight_th_mul = edge_weight_th_mul,
+                .n_tar_th = n_tar_th,
+                .n_neg_th = n_neg_th,
+                .min_nodes_floor = min_nodes_floor,
+                .max_nodes_cap = max_nodes_cap,
+                .consec_kmer_mul = consec_kmer_mul,
+                .n_cpu = n_cpu,
+                .fasta_path = fasta_path,
+                .csv_path = csv_path
             };
 
             py::gil_scoped_release release;

@@ -78,7 +78,7 @@ std::size_t get_n_neg_th(
         1,
         static_cast<std::size_t>(std::ceil(neg_rank * counts.size()))
     ) - 1;
-    std::nth_element(counts.begin(), counts.begin() + index, counts.end());
+    std::ranges::nth_element(counts, counts.begin() + index);
     return counts[index];
 }
 
@@ -120,7 +120,7 @@ QueryResults query(
     }
 
     QueryResults results;
-    results.total_tar = std::count(is_targets.begin(), is_targets.end(), true);
+    results.total_tar = std::ranges::count(is_targets, true);
     results.total_neg = is_targets.size() - results.total_tar;
     if (results.total_tar == 0) {
         throw std::invalid_argument("is_targets must contain at least one target assembly");

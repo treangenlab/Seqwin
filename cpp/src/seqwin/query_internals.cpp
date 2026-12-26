@@ -187,9 +187,9 @@ GraphTopology prune_graph(
                 throw std::invalid_argument("Retained node n_neg exceeds total_neg");
             }
             results.nodes[i] = RetainedNode{
-                node_idx,
-                static_cast<std::uint32_t>(n_tar),
-                static_cast<std::uint32_t>(n_neg)
+                .idx = node_idx,
+                .n_tar = static_cast<std::uint32_t>(n_tar),
+                .n_neg = static_cast<std::uint32_t>(n_neg)
             };
             if (!n_tar_th) {
                 sum_n_tar += n_tar;

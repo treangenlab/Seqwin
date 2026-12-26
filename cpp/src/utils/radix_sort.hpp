@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -12,6 +14,11 @@
 #include "utils/thread_pool.hpp"
 
 namespace seqwin::utils {
+
+template <typename T>
+concept RadixKey = std::unsigned_integral<T> &&
+                   !std::same_as<T, bool> &&
+                   std::numeric_limits<T>::digits <= 64;
 
 /**
  * @brief Stable parallel LSD radix sort over an unsigned integral key.
@@ -44,14 +51,12 @@ void lsd_radix_sort(
 ) {
     static_assert(RadixBits >= 1 && RadixBits <= 16, "Radix width must be between 1 and 16 bits");
     using T = std::remove_pointer_t<decltype(values.data())>;
-    using KeyType = std::remove_cv_t<std::remove_reference_t<
-        std::invoke_result_t<KeyFn&, const T&>
-    >>;
-    static_assert(std::is_integral_v<KeyType>, "Radix-sort keys must be integral");
-    static_assert(std::is_unsigned_v<KeyType>, "Radix-sort keys must be unsigned");
-    static_assert(!std::is_same_v<KeyType, bool>, "Radix-sort keys must not be bool");
+    using KeyType = std::remove_cvref_t<std::invoke_result_t<KeyFn&, const T&>>;
+    static_assert(
+        RadixKey<KeyType>,
+        "Radix-sort keys must be unsigned integers up to 64 bits, excluding bool"
+    );
     static constexpr std::size_t key_bits = std::numeric_limits<KeyType>::digits;
-    static_assert(key_bits <= 64, "Radix-sort keys must fit in 64 bits");
 
     const std::size_t n = values.size();
     if (n < 2) {
@@ -90,10 +95,9 @@ void lsd_radix_sort(
     if (varying_bits == 0) {
         return;
     }
-    std::size_t effective_key_bits = 0;
-    for (auto bits = varying_bits; bits != 0; bits >>= 1) {
-        ++effective_key_bits;
-    }
+    const std::size_t effective_key_bits = std::bit_width(
+        static_cast<std::uint64_t>(varying_bits)
+    );
 
     Array<T> buf(n);
     auto* dst = buf.data();
@@ -107,7 +111,9 @@ void lsd_radix_sort(
         }
         if (shift != 0) {
             std::fill_n(counts.data(), n_chunks * bucket_count, 0);
-            pool.parallel_for_chunks(n, [&](std::size_t start, std::size_t stop, std::size_t chunk_id) {
+            pool.parallel_for_chunks(n, [&](
+                std::size_t start, std::size_t stop, std::size_t chunk_id
+            ) {
                 auto* local_counts = counts.data() + chunk_id * bucket_count;
                 for (std::size_t i = start; i < stop; ++i) {
                     const auto value = std::invoke(key, static_cast<const T&>(src[i]));
@@ -141,7 +147,7 @@ void lsd_radix_sort(
         std::swap(src, dst);
     }
     if (src == buf.data()) {
-        if constexpr (std::is_same_v<Container, Array<T>>) {
+        if constexpr (std::same_as<Container, Array<T>>) {
             values.swap(buf);
         } else {
             std::copy_n(src, n, values.data());
@@ -161,22 +167,6 @@ void lsd_radix_sort(
     ThreadPool& pool
 ) {
     lsd_radix_sort<RadixBits>(values, key, true, pool);
-}
-
-/**
- * @brief Stable parallel LSD radix sort of unsigned integral values in ascending order.
- *
- * @tparam RadixBits Number of key bits per pass, from 1 to 16 (default 16).
- */
-template <std::size_t RadixBits = 16, typename Container>
-void lsd_radix_sort(
-    Container& values,
-    ThreadPool& pool
-) {
-    const auto identity = [](const auto& value) -> const auto& {
-        return value;
-    };
-    lsd_radix_sort<RadixBits>(values, identity, true, pool);
 }
 
 /**

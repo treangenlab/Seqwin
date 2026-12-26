@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
 #include <condition_variable>
 #include <cstddef>
 #include <exception>
@@ -75,24 +76,22 @@ public:
      * @param fn Function invoked once for each item.
      */
     template <typename Fn>
+        requires (std::invocable<std::decay_t<Fn>&, std::size_t> ||
+                  std::invocable<std::decay_t<Fn>&, std::size_t, std::size_t>)
     void parallel_for(
         std::size_t n_items,
         Fn&& fn
     ) {
         using FnType = std::decay_t<Fn>;
         // MSVC fails to compile without static
-        static constexpr bool with_chunk_id = std::is_invocable_v<FnType&, std::size_t, std::size_t>;
-        static_assert(
-            with_chunk_id || std::is_invocable_v<FnType&, std::size_t>,
-            "parallel_for callback must accept (item_index) or (item_index, chunk_id)"
-        );
+        static constexpr bool with_chunk_id = std::invocable<FnType&, std::size_t, std::size_t>;
         if (n_items == 0) {
             return;
         }
         if (n_workers_ == 1) {
             constexpr bool directly_invocable = with_chunk_id
-                ? std::is_invocable_v<Fn&, std::size_t&, std::size_t&>
-                : std::is_invocable_v<Fn&, std::size_t&>;
+                ? std::invocable<Fn&, std::size_t&, std::size_t&>
+                : std::invocable<Fn&, std::size_t&>;
             // Match the worker path's ability to invoke mutable copies of const callables
             using SerialFn = std::conditional_t<directly_invocable, Fn&, FnType>;
             SerialFn item_fn(fn);
@@ -139,21 +138,18 @@ public:
      * @param fn Function invoked once for each non-empty chunk.
      */
     template <typename Fn>
+        requires std::invocable<std::decay_t<Fn>&, std::size_t, std::size_t, std::size_t>
     void parallel_for_chunks(
         std::size_t n_items,
         Fn&& fn
     ) {
         using FnType = std::decay_t<Fn>;
-        static_assert(
-            std::is_invocable_v<FnType&, std::size_t, std::size_t, std::size_t>,
-            "parallel_for_chunks callback must accept (start, stop, chunk_id)"
-        );
         if (n_items == 0) {
             return;
         }
         if (n_workers_ == 1) {
             using SerialFn = std::conditional_t<
-                std::is_invocable_v<Fn&, std::size_t, std::size_t, std::size_t>, Fn&, FnType
+                std::invocable<Fn&, std::size_t, std::size_t, std::size_t>, Fn&, FnType
             >;
             SerialFn chunk_fn(fn);
             std::invoke(chunk_fn, std::size_t{0}, std::size_t{n_items}, std::size_t{0});
@@ -180,7 +176,13 @@ public:
             for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
                 const std::size_t start = chunk_id * base + std::min(chunk_id, rem);
                 const std::size_t stop = start + base + (chunk_id < rem ? 1 : 0);
-                tasks_.push_back(Task{start, stop, chunk_id, shared_fn, current_epoch_});
+                tasks_.push_back(Task{
+                    .start = start,
+                    .stop = stop,
+                    .chunk_id = chunk_id,
+                    .fn = shared_fn,
+                    .epoch = current_epoch_
+                });
                 ++pending_tasks_;
             }
             cv_job_.notify_all();

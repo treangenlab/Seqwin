@@ -124,16 +124,17 @@ public:
         if (batch_.empty()) {
             batch_ = Array<Minimizer>(batch_capacity);
         }
+        const ArrayView<Minimizer> batch = batch_;
         std::size_t size = 0;
         for_each(sequence, [&](std::uint64_t hash, std::uint32_t pos) {
             batch_[size++] = Minimizer{hash, pos};
             if (size == batch_capacity) {
-                emit(ArrayView<Minimizer>(batch_.data(), size));
+                emit(batch.first(size));
                 size = 0;
             }
         });
         if (size != 0) {
-            emit(ArrayView<Minimizer>(batch_.data(), size));
+            emit(batch.first(size));
         }
     }
 

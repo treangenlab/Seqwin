@@ -113,16 +113,16 @@ struct GraphView {
 inline GraphView make_view(const Graph& graph) noexcept
 {
     return {
-        {
-            {graph.nodes.kmers.data(), graph.nodes.kmers.size()},
-            {graph.nodes.offsets.data(), graph.nodes.offsets.size()},
-            {graph.nodes.prevalences.data(), graph.nodes.prevalences.size()},
-            {graph.nodes.hashes.data(), graph.nodes.hashes.size()}
+        .nodes = {
+            .kmers = graph.nodes.kmers,
+            .offsets = graph.nodes.offsets,
+            .prevalences = graph.nodes.prevalences,
+            .hashes = graph.nodes.hashes
         },
-        {graph.edges.data(), graph.edges.size()},
-        {graph.record_offsets.data(), graph.record_offsets.size()},
-        {graph.assembly_nodes.data(), graph.assembly_nodes.size()},
-        {graph.node_offsets.data(), graph.node_offsets.size()}
+        .edges = graph.edges,
+        .record_offsets = graph.record_offsets,
+        .assembly_nodes = graph.assembly_nodes,
+        .node_offsets = graph.node_offsets
     };
 }
 

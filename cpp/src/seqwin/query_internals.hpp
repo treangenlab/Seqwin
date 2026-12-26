@@ -119,12 +119,12 @@ public:
 
     ArrayView<std::size_t> neighbors(std::size_t node_idx) const {
         if (neighbors_.empty()) {
-            return {nullptr, 0};
+            return {};
         }
-        return {
-            neighbors_.data() + offsets_[node_idx],
-            offsets_[node_idx + 1] - offsets_[node_idx]
-        };
+        const auto start = offsets_[node_idx];
+        return ArrayView<std::size_t>(neighbors_).subspan(
+            start, offsets_[node_idx + 1] - start
+        );
     }
 
     void reset() noexcept {
