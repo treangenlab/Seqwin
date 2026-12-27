@@ -156,6 +156,7 @@ void traverse_assemblies(
             }
             visit_record(assembly_idx, record_idx, record.sequence, generator);
             ++record_idx;
+            return true;
         });
         finish_assembly(assembly_idx, record_idx);
     }

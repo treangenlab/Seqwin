@@ -56,6 +56,7 @@ add_library(seqwin_core STATIC
     src/utils/logging.cpp
     vendor/nthash/src/kmer.cpp
 )
+add_library(seqwin::core ALIAS seqwin_core)
 
 target_include_directories(seqwin_core PUBLIC include PRIVATE src vendor)
 target_compile_features(seqwin_core PUBLIC cxx_std_20)
@@ -72,7 +73,7 @@ if(SEQWIN_BUILD_PYTHON)
         src/bindings/python_bindings.cpp
     )
     target_include_directories(_native PRIVATE src)
-    target_link_libraries(_native PRIVATE seqwin_core)
+    target_link_libraries(_native PRIVATE seqwin::core)
     target_compile_definitions(_native PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES)
 
     install(TARGETS _native

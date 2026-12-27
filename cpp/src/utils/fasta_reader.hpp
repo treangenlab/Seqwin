@@ -24,13 +24,13 @@ struct FastaRecord {
  * moved into caller-owned storage.
  *
  * @param path Path to a FASTA or `.gz` FASTA file.
- * @param visit Callback invoked for each parsed FASTA record.
+ * @param visit Callback that returns true to continue or false to stop reading.
  * @throws `std::runtime_error` If the file cannot be opened or read, or the FASTA
  * format is invalid.
  */
 void stream_fasta(
     const std::string& path,
-    const std::function<void(FastaRecord&&)>& visit
+    const std::function<bool(FastaRecord&&)>& visit
 );
 
 /**

@@ -359,29 +359,41 @@ void fetch_signature_sequences(
     );
     Array<utils::FastaRecord> fasta_records(signatures.size());
     pool.parallel_for(groups.size(), [&](std::size_t group_idx) {
-        const auto& group = groups[group_idx];
-        const auto records = utils::read_fasta(assembly_paths[group.assembly_idx]);
+        auto& group = groups[group_idx];
+        auto next = group.signature_indices.begin();
+        const auto end = group.signature_indices.end();
+        std::sort(next, end, [&](std::size_t left, std::size_t right) {
+            return signatures[left].record_idx < signatures[right].record_idx;
+        });
 
-        for (const auto signature_idx : group.signature_indices) {
-            const auto& sig = signatures[signature_idx];
-            if (sig.record_idx >= records.size()) {
-                throw std::runtime_error("signature record index is outside assembly FASTA");
-            }
-            const auto& record = records[sig.record_idx];
-            if (sig.start > sig.stop || sig.stop > record.sequence.size()) {
-                throw std::runtime_error("signature sequence bounds are outside assembly FASTA");
-            }
-            auto& out = fasta_records[signature_idx];
-            out.id = std::to_string(sig.assembly_idx) + "-" + record.id + "-" +
-                     std::to_string(sig.start) + ":" + std::to_string(sig.stop);
-            out.sequence = record.sequence.substr(sig.start, sig.stop - sig.start);
-            std::ranges::transform(
-                out.sequence,
-                out.sequence.begin(),
-                [](unsigned char base) {
-                    return static_cast<char>(std::toupper(base));
+        std::size_t record_idx = 0;
+        utils::stream_fasta(assembly_paths[group.assembly_idx], [&](
+            const utils::FastaRecord& record
+        ) {
+            while (next != end && signatures[*next].record_idx == record_idx) {
+                const auto signature_idx = *next;
+                const auto& sig = signatures[signature_idx];
+                if (sig.start > sig.stop || sig.stop > record.sequence.size()) {
+                    throw std::runtime_error("signature sequence bounds are outside assembly FASTA");
                 }
-            );
+                auto& out = fasta_records[signature_idx];
+                out.id = std::to_string(sig.assembly_idx) + "-" + record.id + "-" +
+                         std::to_string(sig.start) + ":" + std::to_string(sig.stop);
+                out.sequence = record.sequence.substr(sig.start, sig.stop - sig.start);
+                std::ranges::transform(
+                    out.sequence,
+                    out.sequence.begin(),
+                    [](unsigned char base) {
+                        return static_cast<char>(std::toupper(base));
+                    }
+                );
+                ++next;
+            }
+            ++record_idx;
+            return next != end;
+        });
+        if (next != end) {
+            throw std::runtime_error("signature record index is outside assembly FASTA");
         }
     });
 

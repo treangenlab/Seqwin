@@ -126,4 +126,6 @@ inline GraphView make_view(const Graph& graph) noexcept
     };
 }
 
+GraphView make_view(const Graph&&) = delete;
+
 } // namespace seqwin
