@@ -3,7 +3,6 @@ Type declarations for the Seqwin C++ extension
 """
 
 from collections.abc import Sequence
-from os import PathLike
 from pathlib import Path
 
 import numpy as np
@@ -301,10 +300,7 @@ class Signature:
         """Number of consecutive k-mer runs found in the assembly."""
         ...
 
-def _config_logger(
-    file: str | bytes | PathLike[str] | PathLike[bytes],
-    verbose: bool
-) -> None:
+def _config_logger(file: str | Path, level: int = 20) -> None:
     ...
 
 def _log(level: int, message: str) -> None:

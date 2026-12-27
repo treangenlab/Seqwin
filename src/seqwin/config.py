@@ -308,14 +308,15 @@ def config_logger(file: Path, verbose: bool = False) -> None:
         file (Path): Path to the log file.
         verbose (bool): If True, enable debug-level logging. [False]
     """
-    _config_logger(file, verbose)
+    level = logging.DEBUG if verbose else logging.INFO
+    _config_logger(file, level)
 
     logger = logging.getLogger('seqwin')
     for handler in logger.handlers[:]:
         logger.removeHandler(handler)
         handler.close()
     logger.addHandler(_NativeLogHandler())
-    logger.setLevel(logging.DEBUG if verbose else logging.INFO)
+    logger.setLevel(level)
     logger.propagate = False
 
 

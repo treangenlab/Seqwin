@@ -363,7 +363,7 @@ KmerMaps merge_nodes(
     Graph& graph,
     utils::ThreadPool& pool
 ) {
-    utils::log(utils::LogLevel::DEBUG, "- Merging worker nodes and materializing k-mers...");
+    logger::debug("- Merging worker nodes and materializing k-mers...");
     auto& nodes = graph.nodes;
     const auto& record_offsets = graph.record_offsets;
 
@@ -412,7 +412,7 @@ KmerMaps merge_nodes(
     Graph& graph,
     utils::ThreadPool& pool
 ) {
-    utils::log(utils::LogLevel::DEBUG, "- Merging worker nodes and constructing k-mer maps...");
+    logger::debug("- Merging worker nodes and constructing k-mer maps...");
     auto& nodes = graph.nodes;
 
     const std::size_t n_workers = graphs.size();
@@ -602,17 +602,17 @@ KmerMaps merge_worker_graphs_impl(
     Graph& graph,
     utils::ThreadPool& pool
 ) {
-    utils::log(utils::LogLevel::DEBUG, "- Materializing worker nodes and edges...");
+    logger::debug("- Materializing worker nodes and edges...");
     auto [worker_nodes, worker_edges] = materialize_worker_arrays<WorkerNodeT>(graphs, pool);
 
-    utils::log(utils::LogLevel::DEBUG, "- Preparing to merge worker nodes...");
+    logger::debug("- Preparing to merge worker nodes...");
     auto chunks = prepare_node_chunks(worker_nodes, graphs.size(), graph.nodes.hashes, pool);
-    utils::logf(utils::LogLevel::DEBUG, "- Found {:L} unique nodes", graph.nodes.size());
+    logger::debug("- Found {:L} unique nodes", graph.nodes.size());
 
     // Merge edges as soon as `Nodes::hashes` is built to reduce peak memory
-    utils::log(utils::LogLevel::DEBUG, "- Merging worker edges...");
+    logger::debug("- Merging worker edges...");
     graph.edges = merge_edges(worker_edges, graph.nodes.hashes, pool);
-    utils::logf(utils::LogLevel::DEBUG, "- Found {:L} unique edges", graph.edges.size());
+    logger::debug("- Found {:L} unique edges", graph.edges.size());
 
     return merge_nodes(worker_nodes, chunks, graphs, graph, pool);
 }

@@ -10,10 +10,10 @@
 #include <string>
 #include <system_error>
 
-namespace seqwin::utils {
+namespace seqwin::logger {
 namespace {
 
-std::atomic<LogLevel> min_level{LogLevel::WARNING};
+std::atomic<Level> min_level{Level::WARNING};
 std::mutex output_mutex;
 std::ofstream log_file;
 
@@ -32,13 +32,13 @@ const std::locale& comma_locale() {
     return locale;
 }
 
-std::string level_name(LogLevel level) {
+std::string level_name(Level level) {
     switch (level) {
-        case LogLevel::DEBUG: return "DEBUG";
-        case LogLevel::INFO: return "INFO";
-        case LogLevel::WARNING: return "WARNING";
-        case LogLevel::ERROR: return "ERROR";
-        case LogLevel::CRITICAL: return "CRITICAL";
+        case Level::DEBUG: return "DEBUG";
+        case Level::INFO: return "INFO";
+        case Level::WARNING: return "WARNING";
+        case Level::ERROR: return "ERROR";
+        case Level::CRITICAL: return "CRITICAL";
     }
     return std::format("Level {}", static_cast<int>(level));
 }
@@ -56,9 +56,9 @@ std::string current_timestamp() {
 
 } // namespace
 
-void config_logger(
+void configure(
     const std::filesystem::path& file,
-    LogLevel level
+    Level level
 ) {
     std::lock_guard lock(output_mutex);
     std::ofstream stream;
@@ -74,20 +74,20 @@ void config_logger(
     min_level.store(level, std::memory_order_relaxed);
 }
 
-bool log_enabled(LogLevel level) noexcept {
+bool enabled(Level level) noexcept {
     return level >= min_level.load(std::memory_order_relaxed);
 }
 
-void log(
-    LogLevel level,
+void write(
+    Level level,
     std::string_view message
 ) {
-    if (!log_enabled(level)) {
+    if (!enabled(level)) {
         return;
     }
 
     std::lock_guard lock(output_mutex);
-    if (!log_enabled(level)) {
+    if (!enabled(level)) {
         return;
     }
     const auto line = std::format(
@@ -102,19 +102,15 @@ void log(
     }
 }
 
-void log(std::string_view message) {
-    log(LogLevel::INFO, message);
-}
-
-void vlogf(
-    LogLevel level,
+void vlog(
+    Level level,
     std::string_view format,
     std::format_args args
 ) {
-    if (!log_enabled(level)) {
+    if (!enabled(level)) {
         return;
     }
-    log(level, std::vformat(comma_locale(), format, args));
+    write(level, std::vformat(comma_locale(), format, args));
 }
 
-} // namespace seqwin::utils
+} // namespace seqwin::logger

@@ -102,11 +102,9 @@ PYBIND11_MODULE(_native, m) {
     bind_python_classes(m);
 
     m.def("_config_logger",
-        [](const std::filesystem::path& file, bool verbose) {
-            const auto level = verbose ? seqwin::utils::LogLevel::DEBUG
-                                       : seqwin::utils::LogLevel::INFO;
+        [](const std::filesystem::path& file, int level) {
             try {
-                seqwin::utils::config_logger(file, level);
+                seqwin::logger::configure(file, static_cast<seqwin::logger::Level>(level));
             } catch (const std::filesystem::filesystem_error& error) {
                 const auto filename = py::str(py::cast(file));
                 errno = error.code().value();
@@ -114,14 +112,16 @@ PYBIND11_MODULE(_native, m) {
                 throw py::error_already_set();
             }
         },
-        py::arg("file"), py::arg("verbose")
+        py::arg("file"),
+        py::arg("level") = static_cast<int>(seqwin::logger::Level::INFO)
     );
 
     m.def("_log",
         [](int level, std::string_view message) {
-            seqwin::utils::log(static_cast<seqwin::utils::LogLevel>(level), message);
+            seqwin::logger::write(static_cast<seqwin::logger::Level>(level), message);
         },
-        py::arg("level"), py::arg("message")
+        py::arg("level"),
+        py::arg("message")
     );
 
     m.def("read_fasta",

@@ -354,7 +354,7 @@ void fetch_signature_sequences(
     }
 
     // Read different assemblies in parallel and slice each requested sequence interval
-    utils::logf(
+    logger::info(
         "- Fetching signature sequences ({:L} assemblies to be loaded)...", groups.size()
     );
     Array<utils::FastaRecord> fasta_records(signatures.size());
@@ -418,8 +418,8 @@ void fetch_signature_sequences(
     }
     fasta.close();
     csv.close();
-    utils::logf("- Signature sequences saved as {}", fasta_path);
-    utils::logf("- Signature metadata saved as {}", csv_path);
+    logger::info("- Signature sequences saved as {}", fasta_path);
+    logger::info("- Signature metadata saved as {}", csv_path);
 }
 
 } // namespace
@@ -483,7 +483,7 @@ std::vector<Signature> extract_signatures(
     if (signatures.empty()) {
         throw std::runtime_error("No valid signatures found in subgraphs");
     }
-    utils::logf("- Found {:L} valid signatures", signatures.size());
+    logger::info("- Found {:L} valid signatures", signatures.size());
 
     if (fasta_path && csv_path) {
         fetch_signature_sequences(

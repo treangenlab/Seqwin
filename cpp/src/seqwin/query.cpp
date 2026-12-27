@@ -40,9 +40,9 @@ void calculate_thresholds(
                 "min_nodes exceeds max_nodes. Try decreasing min_len or increasing max_len or max_nodes_cap"
             );
         }
-        utils::logf("- Subgraph size range: [{:L}, {:L}] nodes", min_nodes, *max_nodes);
+        logger::info("- Subgraph size range: [{:L}, {:L}] nodes", min_nodes, *max_nodes);
     } else {
-        utils::logf("- Subgraph size range: at least {:L} nodes (no upper limit)", min_nodes);
+        logger::info("- Subgraph size range: at least {:L} nodes (no upper limit)", min_nodes);
     }
 
     results.edge_weight_th = edge_weight_th;
@@ -142,7 +142,7 @@ QueryResults query(
     );
     utils::ThreadPool pool(config.n_cpu);
 
-    utils::log("- Calculating target prevalence of graph nodes...");
+    logger::info("- Calculating target prevalence of graph nodes...");
     auto target_prevalences = internal::calculate_target_prevalences(
         graph.nodes.prevalences,
         graph.assembly_nodes,
@@ -153,7 +153,7 @@ QueryResults query(
         pool
     );
 
-    utils::log("- Pruning graph and determining prevalence thresholds...");
+    logger::info("- Pruning graph and determining prevalence thresholds...");
     auto graph_topology = internal::prune_graph(
         graph.edges,
         graph.nodes.prevalences,
@@ -173,20 +173,22 @@ QueryResults query(
         config.neg_rank,
         config.n_neg_th
     );
-    utils::logf("- Retained {:L} of {:L} edges", results.edges.size(), graph.edges.size());
-    utils::logf(
+    logger::info("- Retained {:L} of {:L} edges", results.edges.size(), graph.edges.size());
+    logger::info(
         "- Retained {:L} of {:L} nodes", results.nodes.size(), graph.nodes.prevalences.size()
     );
-    utils::logf(
-        "- Target prevalence threshold: {:L}{}", results.n_tar_th,
-        config.n_tar_th.has_value() ? " (user-specified)" : " (estimated)"
+    logger::info(
+        "- Target prevalence threshold: {:L} ({})",
+        results.n_tar_th,
+        config.n_tar_th.has_value() ? "user-specified" : "estimated"
     );
-    utils::logf(
-        "- Non-target prevalence threshold: {:L}{}", results.n_neg_th,
-        config.n_neg_th.has_value() ? " (user-specified)" : " (estimated)"
+    logger::info(
+        "- Non-target prevalence threshold: {:L} ({})",
+        results.n_neg_th,
+        config.n_neg_th.has_value() ? "user-specified" : "estimated"
     );
 
-    utils::log("- Growing subgraphs...");
+    logger::info("- Growing subgraphs...");
     internal::grow_subgraphs(
         graph_topology,
         results.nodes,
@@ -204,9 +206,9 @@ QueryResults query(
             "or reducing the minimum signature length"
         );
     }
-    utils::logf("- Found {:L} subgraphs", results.subgraphs.size());
+    logger::info("- Found {:L} subgraphs", results.subgraphs.size());
 
-    utils::log("- Finding a representative for each subgraph...");
+    logger::info("- Finding a representative for each subgraph...");
     results.signatures = internal::extract_signatures(
         results.subgraphs,
         graph.nodes.kmers,

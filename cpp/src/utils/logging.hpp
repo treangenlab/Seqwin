@@ -5,12 +5,12 @@
 #include <string_view>
 #include <utility>
 
-namespace seqwin::utils {
+namespace seqwin::logger {
 
 /**
  * @brief Logging levels matching Python's logging module.
  */
-enum class LogLevel {
+enum class Level {
     DEBUG = 10,
     INFO = 20,
     WARNING = 30,
@@ -25,34 +25,29 @@ enum class LogLevel {
  * @param level Minimum logging level.
  * @throws std::filesystem::filesystem_error If the log file cannot be opened.
  */
-void config_logger(
+void configure(
     const std::filesystem::path& file,
-    LogLevel level = LogLevel::INFO
+    Level level = Level::INFO
 );
 
 /**
  * @brief Check whether the logging level meets the current threshold.
  */
-bool log_enabled(LogLevel level) noexcept;
+bool enabled(Level level) noexcept;
 
 /**
- * @brief Log a plain message at the given level.
+ * @brief Write a message at the given level without formatting it.
  */
-void log(
-    LogLevel level,
+void write(
+    Level level,
     std::string_view message
 );
 
 /**
- * @brief Log a plain message at the INFO level.
- */
-void log(std::string_view message);
-
-/**
  * @brief Format and log a message using type-erased arguments.
  */
-void vlogf(
-    LogLevel level,
+void vlog(
+    Level level,
     std::string_view format,
     std::format_args args
 );
@@ -63,25 +58,54 @@ void vlogf(
  * Use `{:L}` to group integer digits with commas.
  */
 template <typename... Args>
-void logf(
-    LogLevel level,
+void log(
+    Level level,
     std::format_string<Args...> format,
     Args&&... args
 ) {
-    if (log_enabled(level)) {
-        vlogf(level, format.get(), std::make_format_args(args...));
+    if (enabled(level)) {
+        vlog(level, format.get(), std::make_format_args(args...));
     }
+}
+
+/**
+ * @brief Log a formatted message at the DEBUG level.
+ */
+template <typename... Args>
+void debug(std::format_string<Args...> format, Args&&... args) {
+    log(Level::DEBUG, format, std::forward<Args>(args)...);
 }
 
 /**
  * @brief Log a formatted message at the INFO level.
  */
 template <typename... Args>
-void logf(
-    std::format_string<Args...> format,
-    Args&&... args
-) {
-    logf(LogLevel::INFO, format, std::forward<Args>(args)...);
+void info(std::format_string<Args...> format, Args&&... args) {
+    log(Level::INFO, format, std::forward<Args>(args)...);
 }
 
-} // namespace seqwin::utils
+/**
+ * @brief Log a formatted message at the WARNING level.
+ */
+template <typename... Args>
+void warning(std::format_string<Args...> format, Args&&... args) {
+    log(Level::WARNING, format, std::forward<Args>(args)...);
+}
+
+/**
+ * @brief Log a formatted message at the ERROR level.
+ */
+template <typename... Args>
+void error(std::format_string<Args...> format, Args&&... args) {
+    log(Level::ERROR, format, std::forward<Args>(args)...);
+}
+
+/**
+ * @brief Log a formatted message at the CRITICAL level.
+ */
+template <typename... Args>
+void critical(std::format_string<Args...> format, Args&&... args) {
+    log(Level::CRITICAL, format, std::forward<Args>(args)...);
+}
+
+} // namespace seqwin::logger

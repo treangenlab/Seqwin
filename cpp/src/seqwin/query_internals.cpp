@@ -331,7 +331,7 @@ void grow_subgraphs(
             results.subgraphs.push_back(std::move(subgraph));
         }
     }
-    utils::logf("- Found {:L} eligible seed nodes", n_seeds);
+    logger::info("- Found {:L} eligible seed nodes", n_seeds);
 }
 
 } // namespace seqwin::internal

@@ -211,14 +211,14 @@ Graph build(
         throw std::runtime_error("Number of workers exceeds worker-node range");
     }
     utils::ThreadPool pool(n_workers);
-    utils::logf("Building minimizer graph from {:L} assemblies...", n_assemblies);
-    utils::logf("- Parameters: k={:L}, w={:L}, workers={:L}", kmerlen, windowsize, n_workers);
+    logger::info("Building minimizer graph from {:L} assemblies...", n_assemblies);
+    logger::info("- Parameters: k={:L}, w={:L}, workers={:L}", kmerlen, windowsize, n_workers);
     if (low_memory) {
-        utils::log("- Low-memory mode enabled (two-pass minimizer computation)");
+        logger::info("- Low-memory mode enabled (two-pass minimizer computation)");
     }
 
     Array<internal::WorkerGraph> graphs(n_workers);
-    utils::log("- Building worker graphs...");
+    logger::info("- Building worker graphs...");
     pool.parallel_for_chunks(n_assemblies, [&](
         std::size_t start, std::size_t stop, std::size_t worker_id
     ) {
@@ -236,8 +236,7 @@ Graph build(
         if (worker_graph.record_offsets.empty()) {
             continue;
         }
-        utils::logf(
-            utils::LogLevel::DEBUG,
+        logger::debug(
             "- Worker {:L}: assemblies={:L}, records={:L}, minimizers={:L}, nodes={:L}, edges={:L}",
             worker_id,
             worker_graph.assembly_stop - worker_graph.assembly_start,
@@ -249,7 +248,9 @@ Graph build(
     }
 
     Graph graph;
-    utils::log(n_workers == 1 ? "- Finalizing graph..." : "- Merging worker graphs...");
+    logger::info("{}", n_workers == 1
+        ? "- Finalizing graph..."
+        : "- Merging worker graphs...");
     auto kmer_maps = internal::merge_worker_graphs(
         graphs,
         n_assemblies,
@@ -259,7 +260,7 @@ Graph build(
     );
 
     if (low_memory) {
-        utils::log("- Recomputing minimizers from input assemblies...");
+        logger::info("- Recomputing minimizers from input assemblies...");
         graph.nodes.kmers = recompute_kmers(
             assembly_paths,
             kmerlen,
@@ -271,12 +272,12 @@ Graph build(
         );
     }
 
-    utils::log("- Building assembly-to-node index and calculating node prevalences...");
+    logger::info("- Building assembly-to-node index and calculating node prevalences...");
     build_assembly_nodes(graph, pool);
 
-    utils::logf("- Graph contains {:L} minimizers", graph.nodes.kmers.size());
-    utils::logf("- Graph contains {:L} nodes (unique minimizer hashes)", graph.nodes.size());
-    utils::logf("- Graph contains {:L} weighted edges", graph.edges.size());
+    logger::info("- Graph contains {:L} minimizers", graph.nodes.kmers.size());
+    logger::info("- Graph contains {:L} nodes (unique minimizer hashes)", graph.nodes.size());
+    logger::info("- Graph contains {:L} weighted edges", graph.edges.size());
     return graph;
 }
 
