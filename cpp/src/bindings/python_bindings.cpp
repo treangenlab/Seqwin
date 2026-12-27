@@ -102,17 +102,17 @@ PYBIND11_MODULE(_native, m) {
     bind_python_classes(m);
 
     m.def("_config_logger",
-        [](const std::filesystem::path& file, int level) {
+        [](const std::optional<std::filesystem::path>& file, int level) {
             try {
                 seqwin::logger::configure(file, static_cast<seqwin::logger::Level>(level));
             } catch (const std::filesystem::filesystem_error& error) {
-                const auto filename = py::str(py::cast(file));
+                const auto filename = py::str(py::cast(error.path1()));
                 errno = error.code().value();
                 PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, filename.ptr());
                 throw py::error_already_set();
             }
         },
-        py::arg("file"),
+        py::arg("file") = py::none(),
         py::arg("level") = static_cast<int>(seqwin::logger::Level::INFO)
     );
 

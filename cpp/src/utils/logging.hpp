@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -19,14 +20,14 @@ enum class Level {
 };
 
 /**
- * @brief Configure console and append-mode file logging.
+ * @brief Configure console logging and optional append-mode file logging.
  *
- * @param file Path to the log file.
+ * @param file Path to the log file, or std::nullopt for console-only logging.
  * @param level Minimum logging level.
  * @throws std::filesystem::filesystem_error If the log file cannot be opened.
  */
 void configure(
-    const std::filesystem::path& file,
+    const std::optional<std::filesystem::path>& file = std::nullopt,
     Level level = Level::INFO
 );
 
@@ -43,6 +44,8 @@ void write(
     std::string_view message
 );
 
+namespace detail {
+
 /**
  * @brief Format and log a message using type-erased arguments.
  */
@@ -51,6 +54,8 @@ void vlog(
     std::string_view format,
     std::format_args args
 );
+
+} // namespace detail
 
 /**
  * @brief Log a message with a compile-time-checked format string.
@@ -64,7 +69,7 @@ void log(
     Args&&... args
 ) {
     if (enabled(level)) {
-        vlog(level, format.get(), std::make_format_args(args...));
+        detail::vlog(level, format.get(), std::make_format_args(args...));
     }
 }
 

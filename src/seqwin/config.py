@@ -301,11 +301,13 @@ class _NativeLogHandler(logging.Handler):
             self.handleError(record)
 
 
-def config_logger(file: Path, verbose: bool = False) -> None:
-    """Configure the native console and file outputs for the `seqwin` logger.
+def config_logger(file: Path | None = None, verbose: bool = False) -> None:
+    """Route Python's `seqwin` logging messages through the native backend.
+
+    Native C++ logging works independently and defaults to INFO-level console output.
 
     Args:
-        file (Path): Path to the log file.
+        file (Path | None): Optional path to a log file opened in append mode. [None]
         verbose (bool): If True, enable debug-level logging. [False]
     """
     level = logging.DEBUG if verbose else logging.INFO

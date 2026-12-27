@@ -13,7 +13,7 @@
 namespace seqwin::logger {
 namespace {
 
-std::atomic<Level> min_level{Level::WARNING};
+std::atomic<Level> min_level{Level::INFO};
 std::mutex output_mutex;
 std::ofstream log_file;
 
@@ -43,12 +43,19 @@ std::string level_name(Level level) {
     return std::format("Level {}", static_cast<int>(level));
 }
 
-/** Called with output_mutex held to serialize access to std::localtime's storage. */
 std::string current_timestamp() {
     const auto now = std::time(nullptr);
-    const auto* local = std::localtime(&now);
+    std::tm local;
+#ifdef _WIN32
+    const bool has_local_time = localtime_s(&local, &now) == 0;
+#else
+    const bool has_local_time = localtime_r(&now, &local) != nullptr;
+#endif
     char timestamp[32];
-    if (local && std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", local)) {
+    if (
+        has_local_time &&
+        std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &local)
+    ) {
         return timestamp;
     }
     return "0000-00-00 00:00:00";
@@ -57,18 +64,20 @@ std::string current_timestamp() {
 } // namespace
 
 void configure(
-    const std::filesystem::path& file,
+    const std::optional<std::filesystem::path>& file,
     Level level
 ) {
     std::lock_guard lock(output_mutex);
     std::ofstream stream;
-    errno = 0;
-    stream.open(file, std::ios::app);
-    if (!stream) {
-        const auto error = errno
-            ? std::error_code(errno, std::generic_category())
-            : std::make_error_code(std::errc::io_error);
-        throw std::filesystem::filesystem_error("Could not open log file", file, error);
+    if (file) {
+        errno = 0;
+        stream.open(*file, std::ios::app);
+        if (!stream) {
+            const auto error = errno
+                ? std::error_code(errno, std::generic_category())
+                : std::make_error_code(std::errc::io_error);
+            throw std::filesystem::filesystem_error("Could not open log file", *file, error);
+        }
     }
     log_file.swap(stream);
     min_level.store(level, std::memory_order_relaxed);
@@ -102,6 +111,8 @@ void write(
     }
 }
 
+namespace detail {
+
 void vlog(
     Level level,
     std::string_view format,
@@ -113,4 +124,5 @@ void vlog(
     write(level, std::vformat(comma_locale(), format, args));
 }
 
+} // namespace detail
 } // namespace seqwin::logger
