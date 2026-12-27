@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <ios>
 #include <limits>
 #include <locale>
+#include <optional>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -16,9 +20,10 @@
 #include <ankerl/unordered_dense.h>
 
 #include "seqwin/array.hpp"
-#include "seqwin/shared_internals.hpp"
 #include "utils/fasta_reader.hpp"
 #include "utils/logging.hpp"
+#include "utils/radix_sort.hpp"
+#include "utils/thread_pool.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -137,9 +142,6 @@ std::optional<Signature> extract_worker(
     std::vector<KmerRange> ranges;
     ranges.reserve(subgraph.size());
     std::size_t n_kmers = 0;
-    const auto before_record = [](const Kmer& kmer, std::uint32_t record_idx) {
-        return kmer.record_idx < record_idx;
-    };
     for (const auto node_idx : subgraph) {
         if (offsets.empty() || node_idx >= offsets.size() - 1) {
             throw std::invalid_argument("subgraph node index is out of bounds");
@@ -149,8 +151,8 @@ std::optional<Signature> extract_worker(
         if (start >= stop || stop > kmers.size()) {
             throw std::invalid_argument("Node k-mer range is invalid");
         }
-        const auto* begin = kmers.begin() + start;
-        const auto* end = kmers.begin() + stop;
+        const auto* begin = kmers.data() + start;
+        const auto* end = kmers.data() + stop;
         if (
             begin->record_idx < record_offsets.front() ||
             (end - 1)->record_idx >= record_offsets.back()
@@ -166,11 +168,11 @@ std::optional<Signature> extract_worker(
             if (record_stop <= begin->record_idx) {
                 continue;
             }
-            const auto* range_begin = std::lower_bound(
-                begin, end, record_start, before_record
+            const auto* range_begin = std::ranges::lower_bound(
+                begin, end, record_start, {}, &Kmer::record_idx
             );
-            const auto* range_end = std::lower_bound(
-                range_begin, end, record_stop, before_record
+            const auto* range_end = std::ranges::lower_bound(
+                range_begin, end, record_stop, {}, &Kmer::record_idx
             );
             if (range_begin != range_end) {
                 ranges.push_back({node_idx, range_begin, range_end});
@@ -194,7 +196,7 @@ std::optional<Signature> extract_worker(
         }
     }
     std::vector<KmerRange>().swap(ranges);
-    lsd_radix_sort<11>(sg_kmers, [](const SubgraphKmer& kmer) noexcept {
+    utils::lsd_radix_sort<11>(sg_kmers, [](const SubgraphKmer& kmer) noexcept {
         return (std::uint64_t{kmer.record_idx} << 32) | kmer.pos;
     });
     if (sg_kmers.back().record_idx >= record_offsets.back()) {
@@ -207,10 +209,8 @@ std::optional<Signature> extract_worker(
     OrderMap::key_type order;
     const double max_gap = consec_kmer_mul * windowsize;
     // Locate the assembly containing the first occurrence, skipping empty assemblies
-    std::size_t assembly_idx = std::upper_bound(
-        record_offsets.begin(),
-        record_offsets.end(),
-        sg_kmers.front().record_idx
+    std::size_t assembly_idx = std::ranges::upper_bound(
+        record_offsets, sg_kmers.front().record_idx
     ) - record_offsets.begin() - 1;
     const auto* sg_kmers_end = sg_kmers.data() + sg_kmers.size();
     for (const auto* begin = sg_kmers.data(); begin < sg_kmers_end;) {
@@ -257,7 +257,7 @@ std::optional<Signature> extract_worker(
             order.begin(), order.end(), order.rbegin(), order.rend()
         );
         if (!is_forward) {
-            std::reverse(order.begin(), order.end());
+            std::ranges::reverse(order);
         }
         // try_emplace moves the buffer only for a new key
         auto& cnt = order_counts.try_emplace(std::move(order)).first->second;
@@ -308,14 +308,14 @@ std::optional<Signature> extract_worker(
     }
 
     return Signature{
-        subgraph_idx,
-        rep_cnt.count(),
-        run.assembly_idx,
-        run.begin->record_idx - record_offsets[run.assembly_idx],
-        start,
-        stop,
-        rep_order.size(),
-        run.n_repeats
+        .subgraph_idx = subgraph_idx,
+        .n_tar = rep_cnt.count(),
+        .assembly_idx = run.assembly_idx,
+        .record_idx = run.begin->record_idx - record_offsets[run.assembly_idx],
+        .start = start,
+        .stop = stop,
+        .n_kmers = rep_order.size(),
+        .n_repeats = run.n_repeats
     };
 }
 
@@ -328,7 +328,7 @@ void fetch_signature_sequences(
     const std::string& fasta_path,
     const std::string& csv_path,
     std::size_t total_tar,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     struct RequestGroup {
         std::size_t assembly_idx;
@@ -354,35 +354,46 @@ void fetch_signature_sequences(
     }
 
     // Read different assemblies in parallel and slice each requested sequence interval
-    log_python(
-        "- Fetching signature sequences (", groups.size(), " assemblies to be loaded)..."
+    logger::info(
+        "- Fetching signature sequences ({:L} assemblies to be loaded)...", groups.size()
     );
-    Array<FastaRecord> fasta_records(signatures.size());
+    Array<utils::FastaRecord> fasta_records(signatures.size());
     pool.parallel_for(groups.size(), [&](std::size_t group_idx) {
-        const auto& group = groups[group_idx];
-        const auto records = read_fasta(assembly_paths[group.assembly_idx]);
+        auto& group = groups[group_idx];
+        auto next = group.signature_indices.begin();
+        const auto end = group.signature_indices.end();
+        std::sort(next, end, [&](std::size_t left, std::size_t right) {
+            return signatures[left].record_idx < signatures[right].record_idx;
+        });
 
-        for (const auto signature_idx : group.signature_indices) {
-            const auto& sig = signatures[signature_idx];
-            if (sig.record_idx >= records.size()) {
-                throw std::runtime_error("signature record index is outside assembly FASTA");
-            }
-            const auto& record = records[sig.record_idx];
-            if (sig.start > sig.stop || sig.stop > record.sequence.size()) {
-                throw std::runtime_error("signature sequence bounds are outside assembly FASTA");
-            }
-            auto& out = fasta_records[signature_idx];
-            out.id = std::to_string(sig.assembly_idx) + "-" + record.id + "-" +
-                     std::to_string(sig.start) + ":" + std::to_string(sig.stop);
-            out.sequence = record.sequence.substr(sig.start, sig.stop - sig.start);
-            std::transform(
-                out.sequence.begin(),
-                out.sequence.end(),
-                out.sequence.begin(),
-                [](unsigned char base) {
-                    return static_cast<char>(std::toupper(base));
+        std::size_t record_idx = 0;
+        utils::stream_fasta(assembly_paths[group.assembly_idx], [&](
+            const utils::FastaRecord& record
+        ) {
+            while (next != end && signatures[*next].record_idx == record_idx) {
+                const auto signature_idx = *next;
+                const auto& sig = signatures[signature_idx];
+                if (sig.start > sig.stop || sig.stop > record.sequence.size()) {
+                    throw std::runtime_error("signature sequence bounds are outside assembly FASTA");
                 }
-            );
+                auto& out = fasta_records[signature_idx];
+                out.id = std::to_string(sig.assembly_idx) + "-" + record.id + "-" +
+                         std::to_string(sig.start) + ":" + std::to_string(sig.stop);
+                out.sequence = record.sequence.substr(sig.start, sig.stop - sig.start);
+                std::ranges::transform(
+                    out.sequence,
+                    out.sequence.begin(),
+                    [](unsigned char base) {
+                        return static_cast<char>(std::toupper(base));
+                    }
+                );
+                ++next;
+            }
+            ++record_idx;
+            return next != end;
+        });
+        if (next != end) {
+            throw std::runtime_error("signature record index is outside assembly FASTA");
         }
     });
 
@@ -419,8 +430,8 @@ void fetch_signature_sequences(
     }
     fasta.close();
     csv.close();
-    log_python("- Signature sequences saved as ", fasta_path);
-    log_python("- Signature metadata saved as ", csv_path);
+    logger::info("- Signature sequences saved as {}", fasta_path);
+    logger::info("- Signature metadata saved as {}", csv_path);
 }
 
 } // namespace
@@ -439,7 +450,7 @@ std::vector<Signature> extract_signatures(
     double consec_kmer_mul,
     const std::optional<std::string>& fasta_path,
     const std::optional<std::string>& csv_path,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     if (subgraphs.empty()) {
         return {};
@@ -484,7 +495,7 @@ std::vector<Signature> extract_signatures(
     if (signatures.empty()) {
         throw std::runtime_error("No valid signatures found in subgraphs");
     }
-    log_python("- Found ", signatures.size(), " valid signatures");
+    logger::info("- Found {:L} valid signatures", signatures.size());
 
     if (fasta_path && csv_path) {
         fetch_signature_sequences(

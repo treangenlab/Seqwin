@@ -83,16 +83,16 @@ constexpr std::array graph_array_names = {
 
 GraphView make_view(const GraphNumpy& graph) {
     return {
-        {
-            view_numpy<Kmer>(graph.nodes.kmers),
-            view_numpy<std::size_t>(graph.nodes.offsets),
-            view_numpy<std::uint32_t>(graph.nodes.prevalences),
-            view_numpy<std::uint64_t>(graph.nodes.hashes)
+        .nodes = {
+            .kmers = view_numpy<Kmer>(graph.nodes.kmers),
+            .offsets = view_numpy<std::size_t>(graph.nodes.offsets),
+            .prevalences = view_numpy<std::uint32_t>(graph.nodes.prevalences),
+            .hashes = view_numpy<std::uint64_t>(graph.nodes.hashes)
         },
-        view_numpy<Edge>(graph.edges),
-        view_numpy<std::uint32_t>(graph.record_offsets),
-        view_numpy<std::size_t>(graph.assembly_nodes),
-        view_numpy<std::size_t>(graph.node_offsets)
+        .edges = view_numpy<Edge>(graph.edges),
+        .record_offsets = view_numpy<std::uint32_t>(graph.record_offsets),
+        .assembly_nodes = view_numpy<std::size_t>(graph.assembly_nodes),
+        .node_offsets = view_numpy<std::size_t>(graph.node_offsets)
     };
 }
 
@@ -173,16 +173,16 @@ GraphPython GraphPython::load(const py::object& path) {
         ).cast<py::array>();
     };
     return GraphPython::from_numpy({
-        {
-            load("kmers"),
-            load("offsets"),
-            load("prevalences"),
-            load("hashes")
+        .nodes = {
+            .kmers = load("kmers"),
+            .offsets = load("offsets"),
+            .prevalences = load("prevalences"),
+            .hashes = load("hashes")
         },
-        load("edges"),
-        load("record_offsets"),
-        load("assembly_nodes"),
-        load("node_offsets")
+        .edges = load("edges"),
+        .record_offsets = load("record_offsets"),
+        .assembly_nodes = load("assembly_nodes"),
+        .node_offsets = load("node_offsets")
     });
 }
 
@@ -224,10 +224,10 @@ void bind_python_graph(py::module_& module) {
             }
             const auto& nodes = graph.native()->nodes;
             return NodesNumpy{
-                to_numpy(nodes.kmers, self),
-                to_numpy(nodes.offsets, self),
-                to_numpy(nodes.prevalences, self),
-                to_numpy(nodes.hashes, self)
+                .kmers = to_numpy(nodes.kmers, self),
+                .offsets = to_numpy(nodes.offsets, self),
+                .prevalences = to_numpy(nodes.prevalences, self),
+                .hashes = to_numpy(nodes.hashes, self)
             };
         })
         .def_property_readonly("edges", [](py::object self) {
@@ -254,16 +254,16 @@ void bind_python_graph(py::module_& module) {
                NumpyArray<std::size_t> node_offsets
             ) {
                 return GraphPython::from_numpy({
-                    {
-                        std::move(kmers),
-                        std::move(offsets),
-                        std::move(prevalences),
-                        std::move(hashes)
+                    .nodes = {
+                        .kmers = std::move(kmers),
+                        .offsets = std::move(offsets),
+                        .prevalences = std::move(prevalences),
+                        .hashes = std::move(hashes)
                     },
-                    std::move(edges),
-                    std::move(record_offsets),
-                    std::move(assembly_nodes),
-                    std::move(node_offsets)
+                    .edges = std::move(edges),
+                    .record_offsets = std::move(record_offsets),
+                    .assembly_nodes = std::move(assembly_nodes),
+                    .node_offsets = std::move(node_offsets)
                 });
             },
             py::kw_only(),

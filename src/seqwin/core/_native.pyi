@@ -2,6 +2,7 @@
 Type declarations for the Seqwin C++ extension
 """
 
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -299,6 +300,15 @@ class Signature:
     def n_repeats(self) -> int:
         """Number of consecutive k-mer runs found in the assembly."""
         ...
+
+def _config_logger(
+    file: str | Path | None = None,
+    level: int = logging.INFO
+) -> None:
+    ...
+
+def _log(level: int, message: str) -> None:
+    ...
 
 def read_fasta(path: str | Path) -> list[FastaRecord]:
     """Read records from a plain-text or gzip-compressed FASTA file."""

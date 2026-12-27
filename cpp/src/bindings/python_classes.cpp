@@ -1,13 +1,14 @@
 #include "bindings/python_classes.hpp"
 
+#include <bit>
 #include <cstddef>
-#include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
-#include <utility>
+#include <vector>
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -41,25 +42,23 @@ static_assert(offsetof(seqwin::Edge, weight) == 16);
 static_assert(sizeof(double) == 8);
 static_assert(std::numeric_limits<double>::is_iec559);
 
-bool is_little_endian() {
-    const std::uint16_t value = 1;
-    return *reinterpret_cast<const std::uint8_t*>(&value) == 1;
-}
-
-template <typename Container>
-py::bytes array_to_bytes(const Container& array) {
-    using T = typename Container::value_type;
-    static_assert(std::is_trivially_copyable_v<T>);
-    if (!is_little_endian()) {
+void check_pickle_endianness() {
+    if constexpr (std::endian::native != std::endian::little) {
         throw std::runtime_error("Seqwin pickle format requires a little-endian platform");
     }
+}
+
+template <typename T>
+py::bytes array_to_bytes(ArrayView<T> array) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    check_pickle_endianness();
     if (array.empty()) {
         return py::bytes();
     }
     return py::bytes(
         // py::bytes only accepts const char*
         reinterpret_cast<const char*>(array.data()),
-        static_cast<py::ssize_t>(array.size() * sizeof(T))
+        static_cast<py::ssize_t>(array.size_bytes())
     );
 }
 
@@ -67,9 +66,7 @@ template <typename Container>
 Container bytes_to_array(const py::bytes& value, const char* name) {
     using T = typename Container::value_type;
     static_assert(std::is_trivially_copyable_v<T>);
-    if (!is_little_endian()) {
-        throw std::runtime_error("Seqwin pickle format requires a little-endian platform");
-    }
+    check_pickle_endianness();
     char* bytes = nullptr;
     py::ssize_t size = 0;
     if (PyBytes_AsStringAndSize(value.ptr(), &bytes, &size) != 0) {
@@ -124,8 +121,8 @@ void bind_python_classes(py::module_& module) {
             [](const QueryResults& value) {
                 return py::make_tuple(
                     pickle_version,
-                    array_to_bytes(value.nodes),
-                    array_to_bytes(value.edges),
+                    array_to_bytes<RetainedNode>(value.nodes),
+                    array_to_bytes<Edge>(value.edges),
                     value.subgraphs,
                     value.signatures,
                     value.total_tar,
@@ -142,17 +139,17 @@ void bind_python_classes(py::module_& module) {
                     throw std::runtime_error("Invalid QueryResults pickle state or version");
                 }
                 return QueryResults{
-                    bytes_to_array<Array<RetainedNode>>(state[1].cast<py::bytes>(), "nodes"),
-                    bytes_to_array<std::vector<Edge>>(state[2].cast<py::bytes>(), "edges"),
-                    state[3].cast<std::vector<Subgraph>>(),
-                    state[4].cast<std::vector<Signature>>(),
-                    state[5].cast<std::size_t>(),
-                    state[6].cast<std::size_t>(),
-                    state[7].cast<double>(),
-                    state[8].cast<std::size_t>(),
-                    state[9].cast<std::size_t>(),
-                    state[10].cast<std::size_t>(),
-                    state[11].cast<std::optional<std::size_t>>()
+                    .nodes = bytes_to_array<Array<RetainedNode>>(state[1].cast<py::bytes>(), "nodes"),
+                    .edges = bytes_to_array<std::vector<Edge>>(state[2].cast<py::bytes>(), "edges"),
+                    .subgraphs = state[3].cast<std::vector<Subgraph>>(),
+                    .signatures = state[4].cast<std::vector<Signature>>(),
+                    .total_tar = state[5].cast<std::size_t>(),
+                    .total_neg = state[6].cast<std::size_t>(),
+                    .edge_weight_th = state[7].cast<double>(),
+                    .n_tar_th = state[8].cast<std::size_t>(),
+                    .n_neg_th = state[9].cast<std::size_t>(),
+                    .min_nodes = state[10].cast<std::size_t>(),
+                    .max_nodes = state[11].cast<std::optional<std::size_t>>()
                 };
             }
         ))
@@ -186,14 +183,14 @@ void bind_python_classes(py::module_& module) {
                     throw std::runtime_error("Invalid Signature pickle state or version");
                 }
                 return Signature{
-                    state[1].cast<std::size_t>(),
-                    state[2].cast<std::size_t>(),
-                    state[3].cast<std::size_t>(),
-                    state[4].cast<std::size_t>(),
-                    state[5].cast<std::size_t>(),
-                    state[6].cast<std::size_t>(),
-                    state[7].cast<std::size_t>(),
-                    state[8].cast<std::size_t>()
+                    .subgraph_idx = state[1].cast<std::size_t>(),
+                    .n_tar = state[2].cast<std::size_t>(),
+                    .assembly_idx = state[3].cast<std::size_t>(),
+                    .record_idx = state[4].cast<std::size_t>(),
+                    .start = state[5].cast<std::size_t>(),
+                    .stop = state[6].cast<std::size_t>(),
+                    .n_kmers = state[7].cast<std::size_t>(),
+                    .n_repeats = state[8].cast<std::size_t>()
                 };
             }
         ))

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <utility>
 
 namespace seqwin {
@@ -10,7 +11,7 @@ namespace seqwin {
 /**
  * @brief Move-only, fixed-size owning array with contiguous storage.
  *
- * Elements are default-initialized with `new T[size]`, avoiding unnecessary
+ * Elements are default-initialized for overwrite, avoiding unnecessary
  * value-initialization. Elements or members with indeterminate values must be
  * assigned before being read.
  */
@@ -23,30 +24,27 @@ public:
 
     explicit Array(std::size_t size)
         : size_(size)
-        , data_(size == 0 ? nullptr : new T[size])
+        , data_(size == 0 ? nullptr : std::make_unique_for_overwrite<T[]>(size))
     {}
 
     Array(std::size_t size, const T& value)
         : Array(size)
     {
-        std::fill(begin(), end(), value);
+        std::ranges::fill(*this, value);
     }
 
     Array(const Array&) = delete;
     Array& operator=(const Array&) = delete;
 
     Array(Array&& other) noexcept
-        : size_(other.size_)
+        : size_(std::exchange(other.size_, 0))
         , data_(std::move(other.data_))
-    {
-        other.size_ = 0;
-    }
+    {}
 
     Array& operator=(Array&& other) noexcept {
         if (this != &other) {
             data_ = std::move(other.data_);
-            size_ = other.size_;
-            other.size_ = 0;
+            size_ = std::exchange(other.size_, 0);
         }
         return *this;
     }
@@ -94,32 +92,6 @@ private:
  * The underlying array must remain valid for the lifetime of the view.
  */
 template <typename T>
-class ArrayView {
-public:
-    using value_type = T;
-
-    ArrayView(const T* data, std::size_t size) noexcept
-        : data_(data)
-        , size_(size)
-    {}
-
-    std::size_t size() const noexcept { return size_; }
-    bool empty() const noexcept { return size_ == 0; }
-
-    const T* data() const noexcept { return data_; }
-    const T* begin() const noexcept { return data_; }
-    const T* end() const noexcept { return size_ == 0 ? data_ : data_ + size_; }
-    const T* cbegin() const noexcept { return begin(); }
-    const T* cend() const noexcept { return end(); }
-
-    const T& operator[](std::size_t i) const noexcept { return data_[i]; }
-
-    const T& front() const noexcept { return data_[0]; }
-    const T& back() const noexcept { return data_[size_ - 1]; }
-
-private:
-    const T* data_;
-    std::size_t size_;
-};
+using ArrayView = std::span<const T>;
 
 } // namespace seqwin

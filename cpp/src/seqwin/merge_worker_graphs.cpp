@@ -1,6 +1,7 @@
 #include "seqwin/merge_worker_graphs.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -11,8 +12,8 @@
 #include "seqwin/array.hpp"
 #include "seqwin/build_worker_graph.hpp"
 #include "seqwin/graph.hpp"
-#include "seqwin/shared_internals.hpp"
 #include "utils/logging.hpp"
+#include "utils/radix_sort.hpp"
 #include "utils/thread_pool.hpp"
 
 namespace seqwin::internal {
@@ -191,9 +192,9 @@ Array<std::uint32_t> merge_record_offsets(
 template <typename WorkerNodeT>
 std::pair<Array<WorkerNodeT>, Array<WorkerEdge>> materialize_worker_arrays(
     Array<WorkerGraph>& graphs,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
-    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNode>;
+    static constexpr bool low_memory = std::same_as<WorkerNodeT, WorkerNode>;
 
     Array<std::size_t> node_offsets(graphs.size() + 1);
     Array<std::size_t> edge_offsets(graphs.size() + 1);
@@ -247,18 +248,18 @@ Array<NodeChunk> prepare_node_chunks(
     Array<WorkerNodeT>& worker_nodes,
     std::size_t n_workers,
     Array<std::uint64_t>& hashes,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     if (worker_nodes.empty()) {
         hashes.reset();
         return {};
     }
-    static constexpr bool low_memory = std::is_same_v<WorkerNodeT, WorkerNode>;
+    static constexpr bool low_memory = std::same_as<WorkerNodeT, WorkerNode>;
 
     // Stable sort keeps each hash run in worker order
     // Workers process assembly ranges in order, so the k-mers of
     // each final node are ordered by global FASTA record index
-    lsd_radix_sort(worker_nodes, &WorkerNodeT::hash, pool);
+    utils::lsd_radix_sort(worker_nodes, &WorkerNodeT::hash, pool);
     const auto n_chunks = std::min(pool.size(), worker_nodes.size());
     Array<NodeChunk> chunks(n_chunks);
 
@@ -321,7 +322,7 @@ void merge_node_chunks(
     const Array<WorkerNodeT>& worker_nodes,
     const Array<NodeChunk>& chunks,
     Nodes& nodes,
-    ThreadPool& pool,
+    utils::ThreadPool& pool,
     VisitWorkerNode&& visit_worker_node
 ) {
     nodes.offsets = Array<std::size_t>(nodes.size() + 1);
@@ -360,9 +361,9 @@ KmerMaps merge_nodes(
     const Array<NodeChunk>& chunks,
     Array<WorkerGraph>& graphs,
     Graph& graph,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
-    log_python(LogLevel::DEBUG, "- Merging worker nodes and materializing k-mers...");
+    logger::debug("- Merging worker nodes and materializing k-mers...");
     auto& nodes = graph.nodes;
     const auto& record_offsets = graph.record_offsets;
 
@@ -409,9 +410,9 @@ KmerMaps merge_nodes(
     Array<NodeChunk>& chunks,
     const Array<WorkerGraph>& graphs,
     Graph& graph,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
-    log_python(LogLevel::DEBUG, "- Merging worker nodes and constructing k-mer maps...");
+    logger::debug("- Merging worker nodes and constructing k-mer maps...");
     auto& nodes = graph.nodes;
 
     const std::size_t n_workers = graphs.size();
@@ -472,7 +473,7 @@ KmerMaps merge_nodes(
 Array<Edge> merge_edges(
     Array<WorkerEdge>& worker_edges,
     const Array<std::uint64_t>& hashes,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     if (worker_edges.empty()) {
         return {};
@@ -491,13 +492,13 @@ Array<Edge> merge_edges(
     };
 
     // Convert second endpoints to node indices
-    lsd_radix_sort(worker_edges, &WorkerEdge::second, pool);
+    utils::lsd_radix_sort(worker_edges, &WorkerEdge::second, pool);
     pool.parallel_for_chunks(worker_edges.size(), [&](
         std::size_t start, std::size_t stop, std::size_t
     ) {
         auto* begin = worker_edges.data() + start;
         const auto* end = worker_edges.data() + stop;
-        const auto* hash = std::lower_bound(hashes.begin(), hashes.end(), begin->second);
+        const auto* hash = std::ranges::lower_bound(hashes, begin->second);
 
         for (auto* edge = begin; edge != end; ++edge) {
             edge->second = convert_endpoint(edge->second, hash);
@@ -505,7 +506,7 @@ Array<Edge> merge_edges(
     });
 
     // Duplicate edges are contiguous after sorting by the first endpoint
-    lsd_radix_sort(worker_edges, &WorkerEdge::first, pool);
+    utils::lsd_radix_sort(worker_edges, &WorkerEdge::first, pool);
     // Convert first endpoints and compact duplicate runs in each chunk, in parallel
     // Runs crossing chunk boundaries are handled later
     Array<EdgeChunk> chunks(std::min(pool.size(), worker_edges.size()));
@@ -514,7 +515,7 @@ Array<Edge> merge_edges(
     ) {
         auto* begin = worker_edges.data() + start;
         const auto* end = worker_edges.data() + stop;
-        const auto* hash = std::lower_bound(hashes.begin(), hashes.end(), begin->first);
+        const auto* hash = std::ranges::lower_bound(hashes, begin->first);
 
         // Compacted edges are written to the prefix of this chunk
         auto* write = begin;
@@ -576,9 +577,9 @@ Array<Edge> merge_edges(
             edges.data() + chunk.offset,
             [](const WorkerEdge& edge) {
                 return Edge{
-                    static_cast<std::size_t>(edge.first),
-                    static_cast<std::size_t>(edge.second),
-                    edge.weight
+                    .first = static_cast<std::size_t>(edge.first),
+                    .second = static_cast<std::size_t>(edge.second),
+                    .weight = edge.weight
                 };
             }
         );
@@ -586,7 +587,7 @@ Array<Edge> merge_edges(
     worker_edges.reset();
 
     // Sort by descending weight, bounded by the uint32 assembly count
-    lsd_radix_sort(edges, [](const Edge& edge) noexcept {
+    utils::lsd_radix_sort(edges, [](const Edge& edge) noexcept {
         return static_cast<std::uint32_t>(edge.weight);
     }, false, pool);
     return edges;
@@ -599,19 +600,19 @@ template <typename WorkerNodeT>
 KmerMaps merge_worker_graphs_impl(
     Array<WorkerGraph>& graphs,
     Graph& graph,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
-    log_python(LogLevel::DEBUG, "- Materializing worker nodes and edges...");
+    logger::debug("- Materializing worker nodes and edges...");
     auto [worker_nodes, worker_edges] = materialize_worker_arrays<WorkerNodeT>(graphs, pool);
 
-    log_python(LogLevel::DEBUG, "- Preparing to merge worker nodes...");
+    logger::debug("- Preparing to merge worker nodes...");
     auto chunks = prepare_node_chunks(worker_nodes, graphs.size(), graph.nodes.hashes, pool);
-    log_python(LogLevel::DEBUG, "- Found ", graph.nodes.size(), " unique nodes");
+    logger::debug("- Found {:L} unique nodes", graph.nodes.size());
 
     // Merge edges as soon as `Nodes::hashes` is built to reduce peak memory
-    log_python(LogLevel::DEBUG, "- Merging worker edges...");
+    logger::debug("- Merging worker edges...");
     graph.edges = merge_edges(worker_edges, graph.nodes.hashes, pool);
-    log_python(LogLevel::DEBUG, "- Found ", graph.edges.size(), " unique edges");
+    logger::debug("- Found {:L} unique edges", graph.edges.size());
 
     return merge_nodes(worker_nodes, chunks, graphs, graph, pool);
 }
@@ -622,7 +623,7 @@ KmerMaps merge_worker_graphs(
     Array<WorkerGraph>& graphs,
     std::size_t n_assemblies,
     Graph& graph,
-    ThreadPool& pool,
+    utils::ThreadPool& pool,
     bool low_memory
 ) {
     graph.record_offsets = merge_record_offsets(graphs, n_assemblies);

@@ -43,6 +43,6 @@ wheel.packages = ["src/seqwin"]
 
 sdist.include = ["cpp/**"]
 
-# export compile_commands.json under build/
 [tool.scikit-build.cmake.define]
 CMAKE_EXPORT_COMPILE_COMMANDS = "ON"
+SEQWIN_BUILD_PYTHON = "ON"

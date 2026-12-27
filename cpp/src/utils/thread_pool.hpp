@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
 #include <condition_variable>
 #include <cstddef>
 #include <exception>
@@ -12,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace seqwin::internal {
+namespace seqwin::utils {
 
 /**
  * @brief Simple fixed-size worker pool for parallel item and range processing.
@@ -20,6 +21,9 @@ namespace seqwin::internal {
  * A pool with `size() == 1` executes callbacks synchronously on the thread
  * calling `parallel_for()` or `parallel_for_chunks()`, without starting a worker
  * thread. Larger pools execute callbacks on worker threads.
+ *
+ * Both methods borrow the supplied callable until all callbacks have finished.
+ * With multiple workers, the callable must support concurrent invocation.
  *
  * Calls that submit work to the same pool must not overlap, and callbacks must
  * not recursively submit work to the same pool.
@@ -75,47 +79,28 @@ public:
      * @param fn Function invoked once for each item.
      */
     template <typename Fn>
+        requires (std::invocable<Fn&, std::size_t> ||
+                  std::invocable<Fn&, std::size_t, std::size_t>)
     void parallel_for(
         std::size_t n_items,
         Fn&& fn
     ) {
-        using FnType = std::decay_t<Fn>;
-        // MSVC fails to compile without static
-        static constexpr bool with_chunk_id = std::is_invocable_v<FnType&, std::size_t, std::size_t>;
-        static_assert(
-            with_chunk_id || std::is_invocable_v<FnType&, std::size_t>,
-            "parallel_for callback must accept (item_index) or (item_index, chunk_id)"
-        );
-        if (n_items == 0) {
-            return;
-        }
-        if (n_workers_ == 1) {
-            constexpr bool directly_invocable = with_chunk_id
-                ? std::is_invocable_v<Fn&, std::size_t&, std::size_t&>
-                : std::is_invocable_v<Fn&, std::size_t&>;
-            // Match the worker path's ability to invoke mutable copies of const callables
-            using SerialFn = std::conditional_t<directly_invocable, Fn&, FnType>;
-            SerialFn item_fn(fn);
-            std::size_t chunk_id = 0;
-            for (std::size_t i = 0; i < n_items; ++i) {
-                if constexpr (with_chunk_id) {
-                    std::invoke(item_fn, i, chunk_id);
-                } else {
-                    std::invoke(item_fn, i);
-                }
+        // MSVC fails to compile without static (happened before migrating to C++20)
+        static constexpr bool with_chunk_id = std::invocable<Fn&, std::size_t, std::size_t>;
+        if constexpr (std::is_pointer_v<std::remove_reference_t<Fn>>) {
+            if (n_items != 0 && fn == nullptr) {
+                throw std::bad_function_call();
             }
-            return;
         }
 
-        auto item_fn = std::make_shared<FnType>(std::forward<Fn>(fn));
-        parallel_for_chunks(n_items, [item_fn](
+        parallel_for_chunks(n_items, [&](
             std::size_t start, std::size_t stop, std::size_t chunk_id
         ) {
             for (std::size_t i = start; i < stop; ++i) {
                 if constexpr (with_chunk_id) {
-                    std::invoke(*item_fn, i, chunk_id);
+                    std::invoke(fn, std::size_t{i}, std::size_t{chunk_id});
                 } else {
-                    std::invoke(*item_fn, i);
+                    std::invoke(fn, std::size_t{i});
                 }
             }
         });
@@ -139,68 +124,75 @@ public:
      * @param fn Function invoked once for each non-empty chunk.
      */
     template <typename Fn>
+        requires std::invocable<Fn&, std::size_t, std::size_t, std::size_t>
     void parallel_for_chunks(
         std::size_t n_items,
         Fn&& fn
     ) {
-        using FnType = std::decay_t<Fn>;
-        static_assert(
-            std::is_invocable_v<FnType&, std::size_t, std::size_t, std::size_t>,
-            "parallel_for_chunks callback must accept (start, stop, chunk_id)"
-        );
         if (n_items == 0) {
             return;
         }
+        if constexpr (std::is_pointer_v<std::remove_reference_t<Fn>>) {
+            if (fn == nullptr) {
+                throw std::bad_function_call();
+            }
+        }
+
+        auto chunk_fn = [&](std::size_t start, std::size_t stop, std::size_t chunk_id) {
+            std::invoke(fn, std::move(start), std::move(stop), std::move(chunk_id));
+        };
+
         if (n_workers_ == 1) {
-            using SerialFn = std::conditional_t<
-                std::is_invocable_v<Fn&, std::size_t, std::size_t, std::size_t>, Fn&, FnType
-            >;
-            SerialFn chunk_fn(fn);
-            std::invoke(chunk_fn, std::size_t{0}, std::size_t{n_items}, std::size_t{0});
+            chunk_fn(0, n_items, 0);
             return;
         }
 
-        const std::size_t n_chunks = std::min(n_workers_, n_items);
-        const std::size_t base = n_items / n_chunks;
-        const std::size_t rem = n_items % n_chunks;
-
-        auto shared_fn = std::make_shared<
-            std::function<void(std::size_t, std::size_t, std::size_t)>
-        >(std::forward<Fn>(fn));
-
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            cv_done_.wait(lock, [this]() { return pending_tasks_ == 0; });
-            tasks_.reserve(n_chunks);
-            current_exception_ = nullptr;
-            epoch_ += 1;
-            current_epoch_ = epoch_;
-            pending_tasks_ = 0;
-
-            for (std::size_t chunk_id = 0; chunk_id < n_chunks; ++chunk_id) {
-                const std::size_t start = chunk_id * base + std::min(chunk_id, rem);
-                const std::size_t stop = start + base + (chunk_id < rem ? 1 : 0);
-                tasks_.push_back(Task{start, stop, chunk_id, shared_fn, current_epoch_});
-                ++pending_tasks_;
-            }
-            cv_job_.notify_all();
-        }
-
-        std::unique_lock<std::mutex> lock(mutex_);
-        cv_done_.wait(lock, [this]() { return pending_tasks_ == 0; });
-        if (current_exception_) {
-            std::rethrow_exception(current_exception_);
-        }
+        run_chunks(n_items, chunk_fn);
     }
 
 private:
-    struct Task {
-        std::size_t start;
-        std::size_t stop;
-        std::size_t chunk_id;
-        std::shared_ptr<std::function<void(std::size_t, std::size_t, std::size_t)>> fn;
-        std::size_t epoch;
+    struct Callback {
+        void* context;
+        void (*invoke)(void*, std::size_t, std::size_t, std::size_t);
     };
+
+    struct Job {
+        Callback callback;
+        std::size_t base;
+        std::size_t remainder;
+        std::size_t unclaimed;
+        std::size_t unfinished;
+        std::exception_ptr exception;
+    };
+
+    template <typename Fn>
+    void run_chunks(std::size_t n_items, Fn& fn) {
+        const std::size_t n_chunks = std::min(n_workers_, n_items);
+        Job job{
+            .callback = {
+                std::addressof(fn),
+                [](void* context, std::size_t start, std::size_t stop, std::size_t chunk_id) {
+                    (*static_cast<Fn*>(context))(start, stop, chunk_id);
+                }
+            },
+            .base = n_items / n_chunks,
+            .remainder = n_items % n_chunks,
+            .unclaimed = n_chunks,
+            .unfinished = n_chunks,
+            .exception = {}
+        };
+
+        // The submitting thread keeps both the job and callable alive. Clearing
+        // job_ under the mutex after completion ends all worker access to them.
+        std::unique_lock<std::mutex> lock(mutex_);
+        job_ = &job;
+        cv_job_.notify_all();
+        cv_done_.wait(lock, [&job]() { return job.unfinished == 0; });
+        job_ = nullptr;
+        if (job.exception) {
+            std::rethrow_exception(job.exception);
+        }
+    }
 
     void stop_workers() {
         {
@@ -216,50 +208,42 @@ private:
     }
 
     void worker_loop() {
+        std::unique_lock<std::mutex> lock(mutex_);
         while (true) {
-            Task task;
-            {
-                std::unique_lock<std::mutex> lock(mutex_);
-                cv_job_.wait(lock, [this]() { return stopping_ || !tasks_.empty(); });
-                if (stopping_ && tasks_.empty()) {
-                    return;
-                }
-                task = std::move(tasks_.back());
-                tasks_.pop_back();
+            cv_job_.wait(lock, [this]() { return stopping_ || (job_ && job_->unclaimed != 0); });
+            if (stopping_) {
+                return;
             }
 
+            Job& job = *job_;
+            const std::size_t chunk_id = --job.unclaimed;
+            lock.unlock();
+
+            const std::size_t start = chunk_id * job.base + std::min(chunk_id, job.remainder);
+            const std::size_t stop = start + job.base + (chunk_id < job.remainder ? 1 : 0);
             try {
-                (*task.fn)(task.start, task.stop, task.chunk_id);
+                job.callback.invoke(job.callback.context, start, stop, chunk_id);
             } catch (...) {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (!current_exception_) {
-                    current_exception_ = std::current_exception();
+                std::lock_guard<std::mutex> exception_lock(mutex_);
+                if (!job.exception) {
+                    job.exception = std::current_exception();
                 }
             }
 
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (task.epoch == current_epoch_ && pending_tasks_ > 0) {
-                    --pending_tasks_;
-                    if (pending_tasks_ == 0) {
-                        cv_done_.notify_one();
-                    }
-                }
+            lock.lock();
+            if (--job.unfinished == 0) {
+                cv_done_.notify_one();
             }
         }
     }
 
     std::size_t n_workers_;
     std::vector<std::thread> workers_;
-    std::vector<Task> tasks_;
     std::mutex mutex_;
     std::condition_variable cv_job_;
     std::condition_variable cv_done_;
-    std::size_t pending_tasks_ = 0;
-    std::size_t epoch_ = 0;
-    std::size_t current_epoch_ = 0;
-    std::exception_ptr current_exception_;
+    Job* job_ = nullptr; // Published and cleared under mutex_
     bool stopping_ = false;
 };
 
-} // namespace seqwin::internal
+} // namespace seqwin::utils

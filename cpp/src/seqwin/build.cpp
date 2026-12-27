@@ -12,13 +12,11 @@
 #include "seqwin/build_worker_graph.hpp"
 #include "seqwin/graph.hpp"
 #include "seqwin/merge_worker_graphs.hpp"
-#include "seqwin/minimizer.hpp"
 #include "utils/logging.hpp"
-#include "utils/memory.hpp"
+#include "utils/minimizer.hpp"
 #include "utils/thread_pool.hpp"
 
 namespace seqwin {
-namespace internal {
 namespace {
 
 /**
@@ -31,10 +29,10 @@ Array<Kmer> recompute_kmers(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
-    KmerMaps& kmer_maps,
-    const Array<WorkerGraph>& graphs,
+    internal::KmerMaps& kmer_maps,
+    const Array<internal::WorkerGraph>& graphs,
     const Graph& graph,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     if (kmer_maps.size() != graphs.size()) {
         throw std::logic_error("Low-memory k-mer map count does not match worker graph count");
@@ -44,7 +42,7 @@ Array<Kmer> recompute_kmers(
     pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
         const auto& worker_graph = graphs[worker_id];
         auto& hash_to_cursor = kmer_maps[worker_id];
-        traverse_assemblies(
+        internal::traverse_assemblies(
             assembly_paths,
             kmerlen,
             windowsize,
@@ -54,7 +52,7 @@ Array<Kmer> recompute_kmers(
             [&](std::size_t assembly_idx,
                 std::uint32_t record_idx,
                 const std::string& sequence,
-                MinimizerGenerator& generator
+                utils::MinimizerGenerator& generator
             ) {
                 if (record_idx >= graph.record_offsets[assembly_idx + 1]) {
                     throw std::runtime_error(
@@ -62,7 +60,7 @@ Array<Kmer> recompute_kmers(
                         assembly_paths[assembly_idx]
                     );
                 }
-                generator.for_each_batch(sequence, [&](ArrayView<Minimizer> batch) {
+                generator.for_each_batch(sequence, [&](ArrayView<utils::Minimizer> batch) {
                     for (const auto& m : batch) {
                         auto it = hash_to_cursor.find(m.hash);
                         if (it == hash_to_cursor.end()) {
@@ -83,7 +81,7 @@ Array<Kmer> recompute_kmers(
                 }
             }
         );
-        KmerMap{}.swap(hash_to_cursor);
+        internal::KmerMap{}.swap(hash_to_cursor);
     });
 
     return kmers;
@@ -97,7 +95,10 @@ Array<Kmer> recompute_kmers(
  *
  * Requires k-mers within each node to be ordered by record index.
  */
-void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
+void build_assembly_nodes(
+    Graph& graph,
+    utils::ThreadPool& pool
+) {
     if (graph.record_offsets.empty()) {
         throw std::logic_error("Graph record offsets must not be empty");
     }
@@ -183,7 +184,6 @@ void build_assembly_nodes(Graph& graph, ThreadPool& pool) {
 }
 
 } // namespace
-} // namespace internal
 
 Graph build(
     const std::vector<std::string>& assembly_paths,
@@ -210,15 +210,15 @@ Graph build(
     if (n_workers > internal::max_workers) {
         throw std::runtime_error("Number of workers exceeds worker-node range");
     }
-    internal::ThreadPool pool(n_workers);
-    log_python("Building minimizer graph from ", n_assemblies, " assemblies...");
-    log_python("- Parameters: k=", kmerlen, ", w=", windowsize, ", workers=", n_workers);
+    utils::ThreadPool pool(n_workers);
+    logger::info("Building minimizer graph from {:L} assemblies...", n_assemblies);
+    logger::info("- Parameters: k={:L}, w={:L}, workers={:L}", kmerlen, windowsize, n_workers);
     if (low_memory) {
-        log_python("- Low-memory mode enabled (two-pass minimizer computation)");
+        logger::info("- Low-memory mode enabled (two-pass minimizer computation)");
     }
 
     Array<internal::WorkerGraph> graphs(n_workers);
-    log_python("- Building worker graphs...");
+    logger::info("- Building worker graphs...");
     pool.parallel_for_chunks(n_assemblies, [&](
         std::size_t start, std::size_t stop, std::size_t worker_id
     ) {
@@ -236,19 +236,21 @@ Graph build(
         if (worker_graph.record_offsets.empty()) {
             continue;
         }
-        log_python(
-            LogLevel::DEBUG,
-            "- Worker ", worker_id,
-            ": assemblies=", worker_graph.assembly_stop - worker_graph.assembly_start,
-            ", records=", worker_graph.record_offsets.back(),
-            ", minimizers=", worker_graph.n_kmers,
-            ", nodes=", worker_graph.n_nodes,
-            ", edges=", worker_graph.edges.size()
+        logger::debug(
+            "- Worker {:L}: assemblies={:L}, records={:L}, minimizers={:L}, nodes={:L}, edges={:L}",
+            worker_id,
+            worker_graph.assembly_stop - worker_graph.assembly_start,
+            worker_graph.record_offsets.back(),
+            worker_graph.n_kmers,
+            worker_graph.n_nodes,
+            worker_graph.edges.size()
         );
     }
 
     Graph graph;
-    log_python(n_workers == 1 ? "- Finalizing graph..." : "- Merging worker graphs...");
+    logger::info("{}", n_workers == 1
+        ? "- Finalizing graph..."
+        : "- Merging worker graphs...");
     auto kmer_maps = internal::merge_worker_graphs(
         graphs,
         n_assemblies,
@@ -258,8 +260,8 @@ Graph build(
     );
 
     if (low_memory) {
-        log_python("- Recomputing minimizers from input assemblies...");
-        graph.nodes.kmers = internal::recompute_kmers(
+        logger::info("- Recomputing minimizers from input assemblies...");
+        graph.nodes.kmers = recompute_kmers(
             assembly_paths,
             kmerlen,
             windowsize,
@@ -270,12 +272,12 @@ Graph build(
         );
     }
 
-    log_python("- Building assembly-to-node index and calculating node prevalences...");
-    internal::build_assembly_nodes(graph, pool);
+    logger::info("- Building assembly-to-node index and calculating node prevalences...");
+    build_assembly_nodes(graph, pool);
 
-    log_python("- Graph contains ", graph.nodes.kmers.size(), " minimizers");
-    log_python("- Graph contains ", graph.nodes.size(), " nodes (unique minimizer hashes)");
-    log_python("- Graph contains ", graph.edges.size(), " weighted edges");
+    logger::info("- Graph contains {:L} minimizers", graph.nodes.kmers.size());
+    logger::info("- Graph contains {:L} nodes (unique minimizer hashes)", graph.nodes.size());
+    logger::info("- Graph contains {:L} weighted edges", graph.edges.size());
     return graph;
 }
 

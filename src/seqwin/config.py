@@ -26,7 +26,7 @@ Attributes:
 __author__ = 'Michael X. Wang'
 __license__ = 'GPL 3.0'
 
-import logging, shutil, sys
+import logging, shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -35,6 +35,7 @@ from types import MappingProxyType
 
 from pydantic import BaseModel, SecretStr, ValidationInfo, Field, computed_field, field_validator, model_validator
 
+from .core._native import _config_logger, _log
 from .ncbi import Level, Source, Task
 from ._version import __version__
 
@@ -292,30 +293,32 @@ class BlastConfig:
     batch_size: int = 1000
 
 
-def config_logger(file: Path, verbose: bool = False) -> None:
-    """Configure console and file handlers for the `seqwin` logger.
+class _NativeLogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            _log(record.levelno, self.format(record))
+        except Exception:
+            self.handleError(record)
+
+
+def config_logger(file: Path | None = None, verbose: bool = False) -> None:
+    """Route Python's `seqwin` logging messages through the native backend.
+
+    Native C++ logging works independently and defaults to INFO-level console output.
 
     Args:
-        file (Path): Path to the log file.
+        file (Path | None): Optional path to a log file opened in append mode. [None]
         verbose (bool): If True, enable debug-level logging. [False]
     """
-    log_formatter = logging.Formatter(
-        fmt='%(asctime)s | %(levelname)-8s | %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S',
-        style='%'
-    )
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setFormatter(log_formatter)
-    file_handler = logging.FileHandler(file, mode='a')
-    file_handler.setFormatter(log_formatter)
+    level = logging.DEBUG if verbose else logging.INFO
+    _config_logger(file, level)
 
     logger = logging.getLogger('seqwin')
-    for handler in logger.handlers:
+    for handler in logger.handlers[:]:
+        logger.removeHandler(handler)
         handler.close()
-    logger.handlers.clear()
-    logger.addHandler(console_handler)
-    logger.addHandler(file_handler)
-    logger.setLevel(logging.DEBUG if verbose else logging.INFO)
+    logger.addHandler(_NativeLogHandler())
+    logger.setLevel(level)
     logger.propagate = False
 
 

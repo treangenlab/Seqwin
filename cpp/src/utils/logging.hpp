@@ -1,18 +1,17 @@
 #pragma once
 
-#include <charconv>
-#include <limits>
-#include <locale>
-#include <sstream>
-#include <string>
-#include <type_traits>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <string_view>
+#include <utility>
 
-namespace seqwin {
+namespace seqwin::logger {
 
 /**
  * @brief Logging levels matching Python's logging module.
  */
-enum class LogLevel {
+enum class Level {
     DEBUG = 10,
     INFO = 20,
     WARNING = 30,
@@ -20,68 +19,98 @@ enum class LogLevel {
     CRITICAL = 50
 };
 
-namespace internal {
-
-void append_grouped_integer(
-    std::ostream& message,
-    std::string digits
+/**
+ * @brief Configure console logging and optional append-mode file logging.
+ *
+ * @param file Path to the log file, or std::nullopt for console-only logging.
+ * @param level Minimum logging level.
+ * @throws std::filesystem::filesystem_error If the log file cannot be opened.
+ */
+void configure(
+    const std::optional<std::filesystem::path>& file = std::nullopt,
+    Level level = Level::INFO
 );
 
-void emit_python_log(
-    LogLevel level,
-    const std::string& message
+/**
+ * @brief Check whether the logging level meets the current threshold.
+ */
+bool enabled(Level level) noexcept;
+
+/**
+ * @brief Write a message at the given level without formatting it.
+ */
+void write(
+    Level level,
+    std::string_view message
 );
 
-template <typename T>
-void append_log_arg(
-    std::ostream& message,
-    const T& arg
+namespace detail {
+
+/**
+ * @brief Format and log a message using type-erased arguments.
+ */
+void vlog(
+    Level level,
+    std::string_view format,
+    std::format_args args
+);
+
+} // namespace detail
+
+/**
+ * @brief Log a message with a compile-time-checked format string.
+ *
+ * Use `{:L}` to group integer digits with commas.
+ */
+template <typename... Args>
+void log(
+    Level level,
+    std::format_string<Args...> format,
+    Args&&... args
 ) {
-    if constexpr (
-        std::is_integral_v<T> &&
-        !std::is_same_v<T, bool> &&
-        !std::is_same_v<T, char> &&
-        !std::is_same_v<T, signed char> &&
-        !std::is_same_v<T, unsigned char>
-    ) {
-        char digits[std::numeric_limits<T>::digits10 + 2];
-        const auto result = std::to_chars(digits, digits + sizeof(digits), arg);
-        append_grouped_integer(message, std::string(digits, result.ptr));
-    } else {
-        message << arg;
+    if (enabled(level)) {
+        detail::vlog(level, format.get(), std::make_format_args(args...));
     }
 }
 
-} // namespace internal
-
 /**
- * @brief Concatenate arguments and log them through Python's logging module.
- *
- * @tparam Args Message argument types.
- * @param level Logging level.
- * @param args Message arguments. Integer quantities are grouped with commas.
+ * @brief Log a formatted message at the DEBUG level.
  */
 template <typename... Args>
-void log_python(
-    LogLevel level,
-    const Args&... args
-) {
-    std::ostringstream message;
-    message.imbue(std::locale::classic());
-    message << std::boolalpha;
-    (internal::append_log_arg(message, args), ...);
-    internal::emit_python_log(level, message.str());
+void debug(std::format_string<Args...> format, Args&&... args) {
+    log(Level::DEBUG, format, std::forward<Args>(args)...);
 }
 
 /**
- * @brief Log a message at the INFO level.
- *
- * @tparam Args Message argument types.
- * @param args Message arguments.
+ * @brief Log a formatted message at the INFO level.
  */
 template <typename... Args>
-void log_python(const Args&... args) {
-    log_python(LogLevel::INFO, args...);
+void info(std::format_string<Args...> format, Args&&... args) {
+    log(Level::INFO, format, std::forward<Args>(args)...);
 }
 
-} // namespace seqwin
+/**
+ * @brief Log a formatted message at the WARNING level.
+ */
+template <typename... Args>
+void warning(std::format_string<Args...> format, Args&&... args) {
+    log(Level::WARNING, format, std::forward<Args>(args)...);
+}
+
+/**
+ * @brief Log a formatted message at the ERROR level.
+ */
+template <typename... Args>
+void error(std::format_string<Args...> format, Args&&... args) {
+    log(Level::ERROR, format, std::forward<Args>(args)...);
+}
+
+/**
+ * @brief Log a formatted message at the CRITICAL level.
+ */
+template <typename... Args>
+void critical(std::format_string<Args...> format, Args&&... args) {
+    log(Level::CRITICAL, format, std::forward<Args>(args)...);
+}
+
+} // namespace seqwin::logger

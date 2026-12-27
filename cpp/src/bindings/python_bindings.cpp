@@ -1,18 +1,24 @@
 #include "bindings/python_bindings.hpp"
 
+#include <cerrno>
+#include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <pybind11/stl/filesystem.h>
 
 #include "bindings/python_classes.hpp"
-#include "seqwin/query.hpp"
 #include "seqwin/graph.hpp"
+#include "seqwin/query.hpp"
 #include "utils/fasta_reader.hpp"
+#include "utils/logging.hpp"
 
 namespace py = pybind11;
 
@@ -88,18 +94,41 @@ PYBIND11_MODULE(_native, m) {
         })
         .attr("__module__") = public_module;
 
-    py::class_<seqwin::internal::FastaRecord>(m, "FastaRecord")
-        .def_readonly("id", &seqwin::internal::FastaRecord::id)
-        .def_readonly("sequence", &seqwin::internal::FastaRecord::sequence)
+    py::class_<seqwin::utils::FastaRecord>(m, "FastaRecord")
+        .def_readonly("id", &seqwin::utils::FastaRecord::id)
+        .def_readonly("sequence", &seqwin::utils::FastaRecord::sequence)
         .attr("__module__") = public_module;
 
     bind_python_classes(m);
+
+    m.def("_config_logger",
+        [](const std::optional<std::filesystem::path>& file, int level) {
+            try {
+                seqwin::logger::configure(file, static_cast<seqwin::logger::Level>(level));
+            } catch (const std::filesystem::filesystem_error& error) {
+                const auto filename = py::str(py::cast(error.path1()));
+                errno = error.code().value();
+                PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, filename.ptr());
+                throw py::error_already_set();
+            }
+        },
+        py::arg("file") = py::none(),
+        py::arg("level") = static_cast<int>(seqwin::logger::Level::INFO)
+    );
+
+    m.def("_log",
+        [](int level, std::string_view message) {
+            seqwin::logger::write(static_cast<seqwin::logger::Level>(level), message);
+        },
+        py::arg("level"),
+        py::arg("message")
+    );
 
     m.def("read_fasta",
         [](const py::object& path) {
             const auto assembly_path = normalize_path(path);
             py::gil_scoped_release release;
-            return seqwin::internal::read_fasta(assembly_path);
+            return seqwin::utils::read_fasta(assembly_path);
         },
         py::arg("path")
     );
@@ -136,21 +165,21 @@ PYBIND11_MODULE(_native, m) {
             const auto is_targets_view = view_numpy<bool>(is_targets);
 
             seqwin::QueryConfig config{
-                kmerlen,
-                windowsize,
-                tar_weight,
-                neg_rank,
-                min_len,
-                max_len,
-                edge_weight_th_mul,
-                n_tar_th,
-                n_neg_th,
-                min_nodes_floor,
-                max_nodes_cap,
-                consec_kmer_mul,
-                n_cpu,
-                fasta_path,
-                csv_path
+                .kmerlen = kmerlen,
+                .windowsize = windowsize,
+                .tar_weight = tar_weight,
+                .neg_rank = neg_rank,
+                .min_len = min_len,
+                .max_len = max_len,
+                .edge_weight_th_mul = edge_weight_th_mul,
+                .n_tar_th = n_tar_th,
+                .n_neg_th = n_neg_th,
+                .min_nodes_floor = min_nodes_floor,
+                .max_nodes_cap = max_nodes_cap,
+                .consec_kmer_mul = consec_kmer_mul,
+                .n_cpu = n_cpu,
+                .fasta_path = fasta_path,
+                .csv_path = csv_path
             };
 
             py::gil_scoped_release release;

@@ -1,13 +1,12 @@
 cmake_minimum_required(VERSION 3.18)
 project(seqwin LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(SEQWIN_BUILD_PYTHON "Build the Seqwin Python bindings" OFF)
+
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
-find_package(pybind11 CONFIG REQUIRED)
+find_package(Threads REQUIRED)
 
 # Fetch and build zlib from source for internal use only.
 # Seqwin links zlib statically into the Python extension, so users do not need
@@ -30,10 +29,23 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(zlib)
 
-pybind11_add_module(_native
-    src/bindings/python_graph.cpp
-    src/bindings/python_classes.cpp
-    src/bindings/python_bindings.cpp
+include(CheckIPOSupported)
+if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+    check_ipo_supported(RESULT seqwin_ipo_supported LANGUAGES CXX)
+
+    # Disable pybind11's automatic LTO flags and use CMake's IPO settings.
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
+
+    if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ${seqwin_ipo_supported})
+    endif()
+
+    if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL ${seqwin_ipo_supported})
+    endif()
+endif()
+
+add_library(seqwin_core STATIC
     src/seqwin/build.cpp
     src/seqwin/build_worker_graph.cpp
     src/seqwin/merge_worker_graphs.cpp
@@ -44,14 +56,29 @@ pybind11_add_module(_native
     src/utils/logging.cpp
     vendor/nthash/src/kmer.cpp
 )
+add_library(seqwin::core ALIAS seqwin_core)
 
-target_include_directories(_native PRIVATE include src vendor)
-target_link_libraries(_native PRIVATE ZLIB::ZLIBSTATIC)
+target_include_directories(seqwin_core PUBLIC include PRIVATE src vendor)
+target_compile_features(seqwin_core PUBLIC cxx_std_20)
+target_link_libraries(seqwin_core PRIVATE ZLIB::ZLIBSTATIC Threads::Threads)
+set_target_properties(seqwin_core PROPERTIES CXX_VISIBILITY_PRESET hidden)
 
-target_compile_definitions(_native PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES)
+if(SEQWIN_BUILD_PYTHON)
+    find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+    find_package(pybind11 CONFIG REQUIRED)
 
-install(TARGETS _native
-    LIBRARY DESTINATION seqwin/core
-    RUNTIME DESTINATION seqwin/core
-    ARCHIVE DESTINATION seqwin/core
-)
+    pybind11_add_module(_native
+        src/bindings/python_graph.cpp
+        src/bindings/python_classes.cpp
+        src/bindings/python_bindings.cpp
+    )
+    target_include_directories(_native PRIVATE src)
+    target_link_libraries(_native PRIVATE seqwin::core)
+    target_compile_definitions(_native PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES)
+
+    install(TARGETS _native
+        LIBRARY DESTINATION seqwin/core
+        RUNTIME DESTINATION seqwin/core
+        ARCHIVE DESTINATION seqwin/core
+    )
+endif()

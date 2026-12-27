@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -12,8 +13,8 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/query.hpp"
-#include "seqwin/shared_internals.hpp"
 #include "utils/logging.hpp"
+#include "utils/radix_sort.hpp"
 #include "utils/thread_pool.hpp"
 
 namespace seqwin::internal {
@@ -32,7 +33,7 @@ TargetPrevalences build_target_prevalences(
     ArrayView<std::size_t> node_offsets,
     ArrayView<bool> is_targets,
     bool count_targets,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     // Group consecutive assemblies in the selected group into index ranges
     std::vector<IndexRange<std::uint32_t>> group_ranges;
@@ -81,7 +82,7 @@ TargetPrevalences calculate_target_prevalences(
     ArrayView<bool> is_targets,
     std::size_t total_tar,
     std::size_t total_neg,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     // The smaller assembly group is counted using the narrowest safe counter type
     const bool count_targets = total_tar <= total_neg;
@@ -111,7 +112,7 @@ GraphTopology prune_graph(
     double tar_weight,
     std::optional<std::size_t> n_tar_th,
     QueryResults& results,
-    ThreadPool& pool
+    utils::ThreadPool& pool
 ) {
     // One endpoint occurrence of a retained edge
     // Used for building the CSR adjacency lists (offsets and neighbors)
@@ -146,7 +147,7 @@ GraphTopology prune_graph(
             }
         }
     });
-    lsd_radix_sort<11>(endpoints, &Endpoint::node, pool);
+    utils::lsd_radix_sort<11>(endpoints, &Endpoint::node, pool);
 
     // Offsets into the neighbors array
     std::vector<std::size_t> offsets;
@@ -186,9 +187,9 @@ GraphTopology prune_graph(
                 throw std::invalid_argument("Retained node n_neg exceeds total_neg");
             }
             results.nodes[i] = RetainedNode{
-                node_idx,
-                static_cast<std::uint32_t>(n_tar),
-                static_cast<std::uint32_t>(n_neg)
+                .idx = node_idx,
+                .n_tar = static_cast<std::uint32_t>(n_tar),
+                .n_neg = static_cast<std::uint32_t>(n_neg)
             };
             if (!n_tar_th) {
                 sum_n_tar += n_tar;
@@ -330,7 +331,7 @@ void grow_subgraphs(
             results.subgraphs.push_back(std::move(subgraph));
         }
     }
-    log_python("- Found ", n_seeds, " eligible seed nodes");
+    logger::info("- Found {:L} eligible seed nodes", n_seeds);
 }
 
 } // namespace seqwin::internal
