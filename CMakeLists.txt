@@ -69,11 +69,11 @@ if(SEQWIN_BUILD_PYTHON)
     find_package(pybind11 CONFIG REQUIRED)
 
     pybind11_add_module(_native
-        src/bindings/python_graph.cpp
-        src/bindings/python_classes.cpp
-        src/bindings/python_bindings.cpp
+        python/bindings/python_graph.cpp
+        python/bindings/python_classes.cpp
+        python/bindings/python_bindings.cpp
     )
-    target_include_directories(_native PRIVATE src)
+    target_include_directories(_native PRIVATE src python)
     target_link_libraries(_native PRIVATE seqwin::core)
     target_compile_definitions(_native PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES)
 

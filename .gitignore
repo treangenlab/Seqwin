@@ -1,6 +1,6 @@
-# For test data
-tests/assemblies*
-tests/seqwin-out
+# For example data and output
+/examples/assemblies*
+/examples/seqwin-out/
 *.tmp
 
 # For macOS

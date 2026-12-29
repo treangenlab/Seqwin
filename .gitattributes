@@ -1,4 +1,5 @@
-cpp/vendor/** linguist-vendored
-tests/**/*.py linguist-vendored
+vendor/** linguist-vendored
+python/tests/**/*.py linguist-vendored
+examples/run_example.py linguist-vendored
 *.npy binary
-tests/expected-output/** binary
+examples/expected-output/** binary

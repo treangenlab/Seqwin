@@ -20,7 +20,7 @@ dependencies = [
 
 [tool.scikit-build.metadata.version]
 provider = "scikit_build_core.metadata.regex"
-input = "src/seqwin/_version.py"
+input = "python/seqwin/_version.py"
 regex = "__version__\\s*=\\s*['\\\"](?P<version>[^'\\\"]+)['\\\"]"
 result = "{version}"
 
@@ -33,15 +33,21 @@ minimum-version = "build-system.requires"
 # cache build artifacts per wheel tag for faster rebuilds
 build-dir = "build/{wheel_tag}"
 
-cmake.source-dir = "cpp"
+cmake.source-dir = "."
 cmake.build-type = "Release"
 cmake.version = ">=3.18"
 ninja.version = ">=1.10"
 ninja.make-fallback = true
 
-wheel.packages = ["src/seqwin"]
+wheel.packages = ["python/seqwin"]
 
-sdist.include = ["cpp/**"]
+sdist.include = [
+    "CMakeLists.txt",
+    "include/**",
+    "src/**",
+    "vendor/**",
+    "python/bindings/**"
+]
 
 [tool.scikit-build.cmake.define]
 CMAKE_EXPORT_COMPILE_COMMANDS = "ON"

@@ -28,7 +28,7 @@ jobs:
           # Safely extract the __version__ string from _version.py without executing it
           FILE_VERSION=$(python3 -c "
           import re
-          with open('src/seqwin/_version.py', 'r') as f:
+          with open('python/seqwin/_version.py', 'r') as f:
               match = re.search(r'__version__\s*=\s*[\'\"]([^\'\"]+)[\'\"]', f.read())
               if match:
                   print(match.group(1))
@@ -36,10 +36,10 @@ jobs:
                   print('NOT_FOUND')
           ")
 
-          echo "Version in src/seqwin/_version.py: $FILE_VERSION"
+          echo "Version in python/seqwin/_version.py: $FILE_VERSION"
 
           if [ "$FILE_VERSION" = "NOT_FOUND" ]; then
-            echo "::error::Could not find __version__ in src/seqwin/_version.py"
+            echo "::error::Could not find __version__ in python/seqwin/_version.py"
             exit 1
           fi
 
@@ -123,9 +123,8 @@ jobs:
             seqwin --help &&
             python -c "import seqwin; print(seqwin.__version__)" &&
             python -c "from seqwin.core import Graph; print(Graph.__name__)" &&
-            pytest -q {project}/tests/unit &&
-            pytest -q {project}/tests/smoke &&
-            python {project}/tests/run_example.py
+            pytest -q {project}/python/tests &&
+            python {project}/examples/run_example.py
 
       - name: Upload wheels
         uses: actions/upload-artifact@v4

@@ -58,9 +58,8 @@ jobs:
       - name: Run pytest suites
         run: |
           python -m pip install pytest
-          pytest -q tests/unit
-          pytest -q tests/smoke
+          pytest -q python/tests
 
       - name: Run integration test
         if: matrix.runner == 'ubuntu-24.04' && matrix.python-version == '3.10'
-        run: python tests/run_example.py
+        run: python examples/run_example.py
