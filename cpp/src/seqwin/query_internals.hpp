@@ -73,10 +73,6 @@ public:
         );
     }
 
-    void reset() noexcept {
-        std::visit([](auto& counts) { counts.reset(); }, counts_);
-    }
-
 private:
     std::variant<
         Array<std::uint8_t>,
@@ -127,11 +123,6 @@ public:
         );
     }
 
-    void reset() noexcept {
-        std::vector<std::size_t>().swap(offsets_);
-        neighbors_.reset();
-    }
-
 private:
     std::vector<std::size_t> offsets_;
     Array<std::size_t> neighbors_;
@@ -174,7 +165,7 @@ TargetPrevalences calculate_target_prevalences(
 GraphTopology prune_graph(
     ArrayView<Edge> edges,
     ArrayView<std::uint32_t> prevalences,
-    const TargetPrevalences& target_prevalences,
+    TargetPrevalences target_prevalences,
     std::size_t total_tar,
     std::size_t total_neg,
     double edge_weight_th,
@@ -195,7 +186,7 @@ GraphTopology prune_graph(
  * Subgraphs satisfying the size limits are stored in `results`.
  */
 void grow_subgraphs(
-    const GraphTopology& graph,
+    GraphTopology graph,
     const Array<RetainedNode>& nodes,
     std::size_t total_tar,
     std::int64_t n_tar_th,

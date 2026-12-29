@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "seqwin/array.hpp"
@@ -157,7 +158,7 @@ QueryResults query(
     auto graph_topology = internal::prune_graph(
         graph.edges,
         graph.nodes.prevalences,
-        target_prevalences,
+        std::move(target_prevalences),
         results.total_tar,
         results.total_neg,
         results.edge_weight_th,
@@ -166,7 +167,6 @@ QueryResults query(
         results,
         pool
     );
-    target_prevalences.reset();
     results.n_neg_th = get_n_neg_th(
         results.nodes,
         results.n_tar_th,
@@ -190,7 +190,7 @@ QueryResults query(
 
     logger::info("- Growing subgraphs...");
     internal::grow_subgraphs(
-        graph_topology,
+        std::move(graph_topology),
         results.nodes,
         results.total_tar,
         results.n_tar_th,
@@ -199,7 +199,6 @@ QueryResults query(
         results.max_nodes,
         results
     );
-    graph_topology.reset();
     if (results.subgraphs.empty()) {
         throw std::runtime_error(
             "No subgraphs found. Try relaxing the prevalence thresholds "

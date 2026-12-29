@@ -168,7 +168,7 @@ Array<std::uint32_t> merge_record_offsets(
     record_offsets.front() = 0;
     std::uint32_t total_records = 0;
     for (auto& graph : graphs) {
-        auto& offsets = graph.record_offsets;
+        const auto offsets = std::move(graph.record_offsets);
 
         const auto base = total_records;
         if (offsets.back() > std::numeric_limits<std::uint32_t>::max() - total_records) {
@@ -179,7 +179,6 @@ Array<std::uint32_t> merge_record_offsets(
         for (std::size_t i = 1; i < offsets.size(); ++i) {
             record_offsets[graph.assembly_start + i] = base + offsets[i];
         }
-        offsets.reset();
     }
     return record_offsets;
 }

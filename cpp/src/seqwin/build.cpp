@@ -6,6 +6,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "seqwin/array.hpp"
@@ -23,13 +24,13 @@ namespace {
  * @brief Recompute k-mers for a merged graph in low-memory mode.
  *
  * Replays each worker's assemblies, recomputes k-mers, and writes them directly
- * into their final `Nodes::kmers` positions using the per-worker k-mer maps.
+ * into their final `Nodes::kmers` positions, consuming the per-worker k-mer maps.
  */
 Array<Kmer> recompute_kmers(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
-    internal::KmerMaps& kmer_maps,
+    internal::KmerMaps kmer_maps,
     const Array<internal::WorkerGraph>& graphs,
     const Graph& graph,
     utils::ThreadPool& pool
@@ -41,7 +42,7 @@ Array<Kmer> recompute_kmers(
     Array<Kmer> kmers(graph.nodes.offsets.back());
     pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
         const auto& worker_graph = graphs[worker_id];
-        auto& hash_to_cursor = kmer_maps[worker_id];
+        auto hash_to_cursor = std::move(kmer_maps[worker_id]);
         internal::traverse_assemblies(
             assembly_paths,
             kmerlen,
@@ -81,7 +82,6 @@ Array<Kmer> recompute_kmers(
                 }
             }
         );
-        internal::KmerMap{}.swap(hash_to_cursor);
     });
 
     return kmers;
@@ -265,7 +265,7 @@ Graph build(
             assembly_paths,
             kmerlen,
             windowsize,
-            kmer_maps,
+            std::move(kmer_maps),
             graphs,
             graph,
             pool

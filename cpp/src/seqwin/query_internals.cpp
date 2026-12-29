@@ -105,7 +105,7 @@ TargetPrevalences calculate_target_prevalences(
 GraphTopology prune_graph(
     ArrayView<Edge> edges,
     ArrayView<std::uint32_t> prevalences,
-    const TargetPrevalences& target_prevalences,
+    TargetPrevalences target_prevalences,
     std::size_t total_tar,
     std::size_t total_neg,
     double edge_weight_th,
@@ -198,7 +198,6 @@ GraphTopology prune_graph(
             }
         }
     });
-    std::vector<Endpoint>().swap(endpoints);
 
     if (n_tar_th) {
         results.n_tar_th = *n_tar_th;
@@ -220,7 +219,7 @@ GraphTopology prune_graph(
 }
 
 void grow_subgraphs(
-    const GraphTopology& graph,
+    GraphTopology graph,
     const Array<RetainedNode>& nodes,
     std::size_t total_tar,
     std::int64_t n_tar_th,
