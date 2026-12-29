@@ -44,14 +44,16 @@ struct GraphNumpy {
     pybind11::array record_offsets;
     pybind11::array assembly_nodes;
     pybind11::array node_offsets;
-};
 
-/**
- * @brief View a NumPy-backed graph without copying its arrays.
- *
- * The graph's arrays must remain valid and unchanged for the lifetime of the view.
- */
-GraphView make_view(const GraphNumpy& graph);
+    /**
+     * @brief Return a read-only, non-owning view of the NumPy-backed graph.
+     *
+     * No arrays are copied. The underlying storage must remain valid and
+     * unchanged for the lifetime of the view.
+     */
+    GraphView view() const &;
+    GraphView view() const && = delete;
+};
 
 /**
  * @brief Provide the Python-facing graph over native or NumPy-backed storage.
@@ -72,7 +74,8 @@ public:
      * Return a unified, non-owning graph view for downstream C++ processing,
      * independent of the underlying storage backend.
      */
-    GraphView view() const;
+    GraphView view() const &;
+    GraphView view() const && = delete;
 
     /**
      * Save a native graph as a directory of NumPy arrays (`.npy` files).

@@ -43,18 +43,18 @@ constexpr std::array graph_array_names = {
 
 } // namespace
 
-GraphView make_view(const GraphNumpy& graph) {
+GraphView GraphNumpy::view() const & {
     return {
         .nodes = {
-            .kmers = view_numpy<Kmer>(graph.nodes.kmers),
-            .offsets = view_numpy<std::size_t>(graph.nodes.offsets),
-            .prevalences = view_numpy<std::uint32_t>(graph.nodes.prevalences),
-            .hashes = view_numpy<std::uint64_t>(graph.nodes.hashes)
+            .kmers = view_numpy<Kmer>(nodes.kmers),
+            .offsets = view_numpy<std::size_t>(nodes.offsets),
+            .prevalences = view_numpy<std::uint32_t>(nodes.prevalences),
+            .hashes = view_numpy<std::uint64_t>(nodes.hashes)
         },
-        .edges = view_numpy<Edge>(graph.edges),
-        .record_offsets = view_numpy<std::uint32_t>(graph.record_offsets),
-        .assembly_nodes = view_numpy<std::size_t>(graph.assembly_nodes),
-        .node_offsets = view_numpy<std::size_t>(graph.node_offsets)
+        .edges = view_numpy<Edge>(edges),
+        .record_offsets = view_numpy<std::uint32_t>(record_offsets),
+        .assembly_nodes = view_numpy<std::size_t>(assembly_nodes),
+        .node_offsets = view_numpy<std::size_t>(node_offsets)
     };
 }
 
@@ -74,10 +74,10 @@ const GraphNumpy* GraphPython::numpy() const noexcept {
     return std::get_if<GraphNumpy>(&storage_);
 }
 
-GraphView GraphPython::view() const {
+GraphView GraphPython::view() const & {
     return std::visit(
         [](const auto& graph) {
-            return make_view(graph);
+            return graph.view();
         },
         storage_
     );

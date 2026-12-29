@@ -57,30 +57,6 @@ struct Edge {
 };
 
 /**
- * @brief Container for a k-mer graph.
- *
- * Each node represents a unique k-mer hash, and edges connect adjacent k-mers in the
- * input sequences. The graph does not depend on how k-mers are selected. K-mer sketching
- * methods with a local guarantee can use the same graph representation.
- */
-struct Graph {
-    /** Node arrays sharing the same node indices. */
-    Nodes nodes;
-    /** Endpoints are node indices; sorted by descending weight, then ascending endpoints. */
-    Array<Edge> edges;
-    /** Cumulative global FASTA record offsets by assembly, including the final sentinel. */
-    Array<std::uint32_t> record_offsets;
-    /**
-     * Unique node indices grouped by assembly.
-     * For assembly `i`, `assembly_nodes[node_offsets[i]:node_offsets[i + 1]]`
-     * contains unique nodes present in that assembly, in ascending node-index order.
-     */
-    Array<std::size_t> assembly_nodes;
-    /** Cumulative offsets into `assembly_nodes` by assembly, including the final sentinel. */
-    Array<std::size_t> node_offsets;
-};
-
-/**
  * @brief Read-only, non-owning view of the parallel node arrays in `Nodes`.
  */
 struct NodesView {
@@ -106,26 +82,50 @@ struct GraphView {
 };
 
 /**
- * @brief View an owning graph without copying its arrays or transferring ownership.
+ * @brief Owning k-mer graph backed by native C++ arrays.
  *
- * The graph's arrays must remain valid and unchanged for the lifetime of the view.
+ * Each node represents a unique k-mer hash, and edges connect adjacent k-mers in the
+ * input sequences. The graph does not depend on how k-mers are selected. K-mer sketching
+ * methods with a local guarantee can use the same graph representation.
  */
-inline GraphView make_view(const Graph& graph) noexcept {
-    return {
-        .nodes = {
-            .kmers = graph.nodes.kmers,
-            .offsets = graph.nodes.offsets,
-            .prevalences = graph.nodes.prevalences,
-            .hashes = graph.nodes.hashes
-        },
-        .edges = graph.edges,
-        .record_offsets = graph.record_offsets,
-        .assembly_nodes = graph.assembly_nodes,
-        .node_offsets = graph.node_offsets
-    };
-}
+struct Graph {
+    /** Node arrays sharing the same node indices. */
+    Nodes nodes;
+    /** Endpoints are node indices; sorted by descending weight, then ascending endpoints. */
+    Array<Edge> edges;
+    /** Cumulative global FASTA record offsets by assembly, including the final sentinel. */
+    Array<std::uint32_t> record_offsets;
+    /**
+     * Unique node indices grouped by assembly.
+     * For assembly `i`, `assembly_nodes[node_offsets[i]:node_offsets[i + 1]]`
+     * contains unique nodes present in that assembly, in ascending node-index order.
+     */
+    Array<std::size_t> assembly_nodes;
+    /** Cumulative offsets into `assembly_nodes` by assembly, including the final sentinel. */
+    Array<std::size_t> node_offsets;
 
-GraphView make_view(const Graph&&) = delete;
+    /**
+     * @brief Return a read-only, non-owning view of the native graph.
+     *
+     * No arrays are copied. The underlying storage must remain valid and
+     * unchanged for the lifetime of the view.
+     */
+    GraphView view() const & noexcept {
+        return {
+            .nodes = {
+                .kmers = nodes.kmers,
+                .offsets = nodes.offsets,
+                .prevalences = nodes.prevalences,
+                .hashes = nodes.hashes
+            },
+            .edges = edges,
+            .record_offsets = record_offsets,
+            .assembly_nodes = assembly_nodes,
+            .node_offsets = node_offsets
+        };
+    }
+    GraphView view() const && = delete;
+};
 
 /**
  * @brief Validate a read-only graph view, throwing `std::invalid_argument`
