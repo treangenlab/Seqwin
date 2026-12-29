@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 project(seqwin LANGUAGES CXX)
 
+option(SEQWIN_BUILD_TESTS "Build Seqwin C++ tests" OFF)
 option(SEQWIN_BUILD_PYTHON "Build the Seqwin Python bindings" OFF)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -63,6 +64,35 @@ target_include_directories(seqwin_core PUBLIC include PRIVATE src vendor)
 target_compile_features(seqwin_core PUBLIC cxx_std_20)
 target_link_libraries(seqwin_core PRIVATE ZLIB::ZLIBSTATIC Threads::Threads)
 set_target_properties(seqwin_core PROPERTIES CXX_VISIBILITY_PRESET hidden)
+
+if(SEQWIN_BUILD_TESTS)
+    enable_testing()
+
+    set(SEQWIN_CATCH2_VERSION 3.8.1)
+    set(SEQWIN_CATCH2_SHA256 18b3f70ac80fccc340d8c6ff0f339b2ae64944782f8d2fca2bd705cf47cadb79)
+    FetchContent_Declare(
+        Catch2
+        URL "https://github.com/catchorg/Catch2/archive/refs/tags/v${SEQWIN_CATCH2_VERSION}.tar.gz"
+        URL_HASH SHA256=${SEQWIN_CATCH2_SHA256}
+        TIMEOUT 60
+    )
+    FetchContent_MakeAvailable(Catch2)
+
+    add_executable(seqwin_tests
+        tests/test_graph.cpp
+        tests/test_build.cpp
+        tests/test_query.cpp
+        tests/test_pipeline.cpp
+        tests/test_radix_sort.cpp
+    )
+    set_source_files_properties(tests/test_radix_sort.cpp PROPERTIES
+        INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+    target_link_libraries(seqwin_tests PRIVATE seqwin::core Catch2::Catch2WithMain ZLIB::ZLIBSTATIC)
+
+    include(Catch)
+    catch_discover_tests(seqwin_tests)
+endif()
 
 if(SEQWIN_BUILD_PYTHON)
     find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
