@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <variant>
 
 #include <pybind11/numpy.h>
@@ -79,17 +80,31 @@ public:
      */
     void save(const pybind11::object& path) const;
 
+    /** Validate graph storage with `seqwin::validate_graph()`. */
+    void validate(
+        bool full = false,
+        std::size_t n_cpu = 1
+    ) const;
+
     /**
-     * Construct a graph backed by NumPy arrays without copying.
-     * Validates array metadata and basic graph invariants.
+     * Initialize a graph backed by NumPy arrays without copying.
+     * Checks array metadata and delegates graph validation to `validate()`.
      */
-    static GraphPython from_numpy(GraphNumpy arrays);
+    static GraphPython from_numpy(
+        GraphNumpy graph,
+        bool full = false,
+        std::size_t n_cpu = 1
+    );
 
     /**
      * Load a graph from NumPy files using read-only memory mapping.
-     * Delegates to `from_numpy()` for array validation and graph construction.
+     * Delegates to `from_numpy()` for graph initialization and validation.
      */
-    static GraphPython load(const pybind11::object& path);
+    static GraphPython load(
+        const pybind11::object& path,
+        bool full = false,
+        std::size_t n_cpu = 1
+    );
 
 private:
     explicit GraphPython(GraphNumpy&& graph);

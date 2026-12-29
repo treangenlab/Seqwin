@@ -143,7 +143,7 @@ std::optional<Signature> extract_worker(
     ranges.reserve(subgraph.size());
     std::size_t n_kmers = 0;
     for (const auto node_idx : subgraph) {
-        if (offsets.empty() || node_idx >= offsets.size() - 1) {
+        if (node_idx >= offsets.size() - 1) {
             throw std::invalid_argument("subgraph node index is out of bounds");
         }
         const auto start = offsets[node_idx];

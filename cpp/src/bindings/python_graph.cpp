@@ -18,44 +18,6 @@ namespace py = pybind11;
 namespace seqwin::bindings {
 namespace {
 
-template <typename T>
-void validate_offsets(
-    const py::array& offsets,
-    const char* name
-) {
-    const std::string label = std::string("Graph array '") + name + "'";
-    if (offsets.size() == 0) {
-        throw std::invalid_argument(label + " must not be empty");
-    }
-    if (offsets.unchecked<T, 1>()(0) != 0) {
-        throw std::invalid_argument(label + " must start at zero");
-    }
-}
-
-void validate_graph(const GraphNumpy& graph) {
-    const auto& nodes = graph.nodes;
-    const auto n_nodes = nodes.size();
-    if (nodes.prevalences.size() != n_nodes) {
-        throw std::invalid_argument("Graph arrays 'prevalences' and 'hashes' must have equal lengths");
-    }
-    if (nodes.offsets.size() != n_nodes + 1) {
-        throw std::invalid_argument("Graph array 'offsets' length must equal n_nodes + 1");
-    }
-    validate_offsets<std::size_t>(nodes.offsets, "offsets");
-    if (nodes.offsets.unchecked<std::size_t, 1>()(n_nodes) != nodes.kmers.size()) {
-        throw std::invalid_argument("Graph array 'offsets' must end at len(kmers)");
-    }
-    validate_offsets<std::uint32_t>(graph.record_offsets, "record_offsets");
-    validate_offsets<std::size_t>(graph.node_offsets, "node_offsets");
-    if (graph.node_offsets.size() != graph.record_offsets.size()) {
-        throw std::invalid_argument("Graph arrays 'node_offsets' and 'record_offsets' must have equal lengths");
-    }
-    const auto n_assemblies = graph.node_offsets.size() - 1;
-    if (graph.node_offsets.unchecked<std::size_t, 1>()(n_assemblies) != graph.assembly_nodes.size()) {
-        throw std::invalid_argument("Graph array 'node_offsets' must end at len(assembly_nodes)");
-    }
-}
-
 /**
  * @brief Expose a native or NumPy-backed array to Python.
  *
@@ -148,7 +110,20 @@ void GraphPython::save(const py::object& path) const {
     }
 }
 
-GraphPython GraphPython::from_numpy(GraphNumpy graph) {
+void GraphPython::validate(
+    bool full,
+    std::size_t n_cpu
+) const {
+    const auto graph_view = view();
+    py::gil_scoped_release release;
+    seqwin::validate_graph(graph_view, full, n_cpu);
+}
+
+GraphPython GraphPython::from_numpy(
+    GraphNumpy graph,
+    bool full,
+    std::size_t n_cpu
+) {
     validate_numpy<Kmer>(graph.nodes.kmers, "kmers");
     validate_numpy<std::size_t>(graph.nodes.offsets, "offsets");
     validate_numpy<std::uint32_t>(graph.nodes.prevalences, "prevalences");
@@ -158,11 +133,16 @@ GraphPython GraphPython::from_numpy(GraphNumpy graph) {
     validate_numpy<std::size_t>(graph.assembly_nodes, "assembly_nodes");
     validate_numpy<std::size_t>(graph.node_offsets, "node_offsets");
 
-    validate_graph(graph);
-    return GraphPython{std::move(graph)};
+    GraphPython graph_python{std::move(graph)};
+    graph_python.validate(full, n_cpu);
+    return graph_python;
 }
 
-GraphPython GraphPython::load(const py::object& path) {
+GraphPython GraphPython::load(
+    const py::object& path,
+    bool full,
+    std::size_t n_cpu
+) {
     const auto directory = py::module_::import("pathlib").attr("Path")(path);
     const auto numpy_load = py::module_::import("numpy").attr("load");
     const auto load = [&](const char* name) {
@@ -183,7 +163,7 @@ GraphPython GraphPython::load(const py::object& path) {
         .record_offsets = load("record_offsets"),
         .assembly_nodes = load("assembly_nodes"),
         .node_offsets = load("node_offsets")
-    });
+    }, full, n_cpu);
 }
 
 void bind_python_graph(py::module_& module) {
@@ -243,6 +223,10 @@ void bind_python_graph(py::module_& module) {
             return to_python(self, &Graph::node_offsets, &GraphNumpy::node_offsets);
         })
         .def("save", &GraphPython::save, py::arg("path"))
+        .def("validate", &GraphPython::validate,
+            py::arg("full") = false,
+            py::arg("n_cpu") = 1
+        )
         .def_static("_from_numpy",
             [](NumpyArray<Kmer> kmers,
                NumpyArray<std::size_t> offsets,
@@ -251,7 +235,9 @@ void bind_python_graph(py::module_& module) {
                NumpyArray<Edge> edges,
                NumpyArray<std::uint32_t> record_offsets,
                NumpyArray<std::size_t> assembly_nodes,
-               NumpyArray<std::size_t> node_offsets
+               NumpyArray<std::size_t> node_offsets,
+               bool full,
+               std::size_t n_cpu
             ) {
                 return GraphPython::from_numpy({
                     .nodes = {
@@ -264,7 +250,7 @@ void bind_python_graph(py::module_& module) {
                     .record_offsets = std::move(record_offsets),
                     .assembly_nodes = std::move(assembly_nodes),
                     .node_offsets = std::move(node_offsets)
-                });
+                }, full, n_cpu);
             },
             py::kw_only(),
             py::arg("kmers").noconvert(),
@@ -274,9 +260,15 @@ void bind_python_graph(py::module_& module) {
             py::arg("edges").noconvert(),
             py::arg("record_offsets").noconvert(),
             py::arg("assembly_nodes").noconvert(),
-            py::arg("node_offsets").noconvert()
+            py::arg("node_offsets").noconvert(),
+            py::arg("full") = false,
+            py::arg("n_cpu") = 1
         )
-        .def_static("load", &GraphPython::load, py::arg("path"))
+        .def_static("load", &GraphPython::load,
+            py::arg("path"),
+            py::arg("full") = false,
+            py::arg("n_cpu") = 1
+        )
         .attr("__module__") = public_module;
 }
 

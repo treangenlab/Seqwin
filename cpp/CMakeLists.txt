@@ -49,6 +49,7 @@ add_library(seqwin_core STATIC
     src/seqwin/build.cpp
     src/seqwin/build_worker_graph.cpp
     src/seqwin/merge_worker_graphs.cpp
+    src/seqwin/validate_graph.cpp
     src/seqwin/extract.cpp
     src/seqwin/query_internals.cpp
     src/seqwin/query.cpp

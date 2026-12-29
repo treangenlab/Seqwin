@@ -168,6 +168,20 @@ class Graph:
             path (str | Path): Existing directory for the graph files.
         """
         ...
+    def validate(self, full: bool = False, n_cpu: int = 1) -> None:
+        """Validate graph storage, raising `ValueError` if a graph invariant violation is detected.
+
+        Basic validation checks array lengths and offset sentinels in constant time.
+
+        Full validation scans graph contents and checks basic cross-array consistency.
+
+        The graph's underlying storage must remain valid and unchanged during validation.
+
+        Args:
+            full (bool, optional): Scan graph contents in addition to the basic checks. [False]
+            n_cpu (int, optional): Number of worker threads to use. [1]
+        """
+        ...
     @staticmethod
     def _from_numpy(
         *,
@@ -179,19 +193,25 @@ class Graph:
         record_offsets: NDArray[np.uint32],
         assembly_nodes: NDArray[np.uintp],
         node_offsets: NDArray[np.uintp],
+        full: bool = False,
+        n_cpu: int = 1,
     ) -> Graph:
-        """Construct a graph backed by NumPy arrays without copying.
+        """Initialize a graph backed by NumPy arrays without copying.
 
         Input arrays may be writable, but they are treated as read-only.
         Callers must not modify their contents while the graph is in use.
+
+        See `validate()` for the validation options.
         """
         ...
     @staticmethod
-    def load(path: str | Path) -> Graph:
+    def load(path: str | Path, full: bool = False, n_cpu: int = 1) -> Graph:
         """Load a graph from NumPy files using read-only memory mapping.
 
         Args:
             path (str | Path): Directory containing the graph's NumPy arrays (`.npy` files).
+            full (bool, optional): Scan graph contents in addition to the basic checks. [False]
+            n_cpu (int, optional): Number of worker threads to use. [1]
 
         Returns:
             Graph: A graph backed by read-only NumPy memory maps.

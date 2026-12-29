@@ -110,8 +110,7 @@ struct GraphView {
  *
  * The graph's arrays must remain valid and unchanged for the lifetime of the view.
  */
-inline GraphView make_view(const Graph& graph) noexcept
-{
+inline GraphView make_view(const Graph& graph) noexcept {
     return {
         .nodes = {
             .kmers = graph.nodes.kmers,
@@ -127,5 +126,21 @@ inline GraphView make_view(const Graph& graph) noexcept
 }
 
 GraphView make_view(const Graph&&) = delete;
+
+/**
+ * @brief Validate a read-only graph view, throwing `std::invalid_argument`
+ * if a graph invariant violation is detected.
+ *
+ * Basic validation checks array lengths and offset sentinels in constant time.
+ *
+ * Full validation scans graph contents and checks basic cross-array consistency.
+ *
+ * The graph's underlying storage must remain valid and unchanged during validation.
+ */
+void validate_graph(
+    const GraphView& graph,
+    bool full = false,
+    std::size_t n_cpu = 1
+);
 
 } // namespace seqwin

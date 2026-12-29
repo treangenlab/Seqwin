@@ -92,6 +92,9 @@ struct QueryResults {
 
 /**
  * @brief Query the k-mer graph for target-specific signatures.
+ *
+ * @pre The caller ensures that the graph is valid and that its underlying storage
+ * remains valid and unchanged throughout the query.
  */
 QueryResults query(
     const GraphView& graph,
