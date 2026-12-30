@@ -1,3 +1,4 @@
+import csv
 import json
 from unittest.mock import Mock
 
@@ -5,7 +6,15 @@ import pytest
 
 from seqwin import Config, Seqwin, load, run
 from seqwin.assemblies import Assemblies
-from seqwin.evaluation import SignatureMetrics
+from seqwin.core._native import _METADATA_NAMES
+from seqwin.evaluation import SignatureMetrics, _METRIC_NAMES
+
+
+def _assert_signature_csv(seq, columns):
+    with (seq.state.working_dir / 'signatures.csv').open(newline='') as source:
+        rows = csv.reader(source)
+        assert tuple(next(rows)) == columns
+        assert sum(1 for _ in rows) == len(seq.signatures)
 
 
 @pytest.fixture
@@ -53,6 +62,7 @@ def test_evaluation_skipped(monkeypatch, local_run, requested, available):
 
     database.assert_not_called()
     assert seq.signatures and seq.metrics is None
+    _assert_signature_csv(seq, _METADATA_NAMES)
     assert not (seq.state.working_dir / 'results.seqwin').exists()
 
 
@@ -71,6 +81,7 @@ def test_evaluated_run_snapshot(monkeypatch, local_run):
     evaluate.assert_called_once()
     assert evaluate.call_args.args[1:] == (database.return_value, 1, 1, 1)
     assert seq.signatures and seq.metrics == (metric,) * len(seq.signatures)
+    _assert_signature_csv(seq, (*_METADATA_NAMES, *_METRIC_NAMES))
 
     restored = load(seq.state.working_dir / 'results.seqwin')
     assert isinstance(restored, Seqwin)

@@ -1,22 +1,22 @@
-cmake_minimum_required(VERSION 3.18)
+# Project configuration
+cmake_minimum_required(VERSION 3.20)
 project(seqwin LANGUAGES CXX)
 
-option(SEQWIN_BUILD_TESTS "Build Seqwin C++ tests" OFF)
 option(SEQWIN_BUILD_PYTHON "Build the Seqwin Python bindings" OFF)
+option(SEQWIN_BUILD_TESTS "Build Seqwin C++ tests" OFF)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Dependencies
 find_package(Threads REQUIRED)
 
-# Fetch and build zlib from source for internal use only.
-# Seqwin links zlib statically into the Python extension, so users do not need
-# a separate zlib installation at build or runtime.
+# Bundle zlib as a static dependency
 include(FetchContent)
-set(ZLIB_BUILD_SHARED OFF CACHE BOOL "Build zlib shared library" FORCE)
-set(ZLIB_BUILD_STATIC ON CACHE BOOL "Build zlib static library" FORCE)
-set(ZLIB_BUILD_TESTING OFF CACHE BOOL "Build zlib tests" FORCE)
-set(ZLIB_INSTALL OFF CACHE BOOL "Install zlib upstream artifacts" FORCE)
+set(ZLIB_BUILD_SHARED OFF)
+set(ZLIB_BUILD_STATIC ON)
+set(ZLIB_BUILD_TESTING OFF)
+set(ZLIB_INSTALL OFF)
 set(SEQWIN_ZLIB_VERSION 1.4)
 set(SEQWIN_ZLIB_SHA256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584)
 FetchContent_Declare(
@@ -30,6 +30,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(zlib)
 
+# Link-time optimization
 include(CheckIPOSupported)
 if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
     check_ipo_supported(RESULT seqwin_ipo_supported LANGUAGES CXX)
@@ -46,6 +47,7 @@ if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
     endif()
 endif()
 
+# Seqwin core library
 add_library(seqwin_core STATIC
     src/seqwin/build.cpp
     src/seqwin/build_worker_graph.cpp
@@ -65,6 +67,24 @@ target_compile_features(seqwin_core PUBLIC cxx_std_20)
 target_link_libraries(seqwin_core PRIVATE ZLIB::ZLIBSTATIC Threads::Threads)
 set_target_properties(seqwin_core PROPERTIES CXX_VISIBILITY_PRESET hidden)
 
+# Python bindings
+if(SEQWIN_BUILD_PYTHON)
+    find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+    find_package(pybind11 CONFIG REQUIRED)
+
+    pybind11_add_module(_native
+        python/bindings/python_graph.cpp
+        python/bindings/python_classes.cpp
+        python/bindings/python_bindings.cpp
+    )
+    target_include_directories(_native PRIVATE src python)
+    target_link_libraries(_native PRIVATE seqwin::core)
+    target_compile_definitions(_native PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES)
+
+    install(TARGETS _native DESTINATION seqwin/core)
+endif()
+
+# C++ tests
 if(SEQWIN_BUILD_TESTS)
     enable_testing()
 
@@ -90,24 +110,4 @@ if(SEQWIN_BUILD_TESTS)
 
     include(Catch)
     catch_discover_tests(seqwin_tests)
-endif()
-
-if(SEQWIN_BUILD_PYTHON)
-    find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
-    find_package(pybind11 CONFIG REQUIRED)
-
-    pybind11_add_module(_native
-        python/bindings/python_graph.cpp
-        python/bindings/python_classes.cpp
-        python/bindings/python_bindings.cpp
-    )
-    target_include_directories(_native PRIVATE src python)
-    target_link_libraries(_native PRIVATE seqwin::core)
-    target_compile_definitions(_native PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES)
-
-    install(TARGETS _native
-        LIBRARY DESTINATION seqwin/core
-        RUNTIME DESTINATION seqwin/core
-        ARCHIVE DESTINATION seqwin/core
-    )
 endif()
