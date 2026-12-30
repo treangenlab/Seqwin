@@ -2,13 +2,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
 
 #include "fixtures.hpp"
 #include "seqwin/query.hpp"
+#include "seqwin/query_internals.hpp"
 
 namespace seqwin::test {
 namespace {
@@ -129,6 +132,58 @@ TEST_CASE_METHOD(QuerySample, "Explicit thresholds and size limits constrain sub
         CHECK(result.max_nodes == 3);
         CHECK(result.subgraphs == std::vector<Subgraph>{{1, 2, 3}});
     }
+}
+
+TEST_CASE("Frontier priority determines which node fills the last subgraph slot", "[query]") {
+    const auto grow = [](RetainedNode first, RetainedNode second) {
+        // Seed 10 is adjacent to both candidates, which are listed in reverse index order.
+        const auto nodes = array<RetainedNode>({{10, 8, 0}, first, second});
+        QueryResults results;
+        internal::grow_subgraphs(
+            internal::GraphTopology({0, 2, 3, 4}, array<std::size_t>({2, 1, 0, 0})),
+            nodes, 8, 4, 4, 2, 2, results
+        );
+        return results.subgraphs;
+    };
+    SECTION("Lower maximum normalized score wins despite a higher sum") {
+        // Node 30 has scores (0.75, 0.75), while node 20 has (1, 0).
+        CHECK(grow({20, 4, 0}, {30, 5, 3}) == std::vector<Subgraph>{{10, 30}});
+    }
+    SECTION("Lower sum breaks a tie in the maximum score") {
+        // Both maxima are 0.75. Node 30 occurs in fewer non-target assemblies.
+        CHECK(grow({20, 5, 3}, {30, 5, 1}) == std::vector<Subgraph>{{10, 30}});
+    }
+    SECTION("Lower node index breaks a tie in both scores") {
+        // Swapping the normalized scores (0.75, 0.25) preserves both priorities.
+        CHECK(grow({20, 5, 1}, {30, 7, 3}) == std::vector<Subgraph>{{10, 20}});
+    }
+}
+
+TEST_CASE("Subgraph growth leaves rejected and unclaimed nodes available to later seeds", "[query]") {
+    Array<RetainedNode> nodes;
+    std::size_t min_nodes = 2;
+    std::vector<Subgraph> expected;
+    SECTION("A rejected candidate leaves room for another neighbor") {
+        // Node 20 ranks ahead of 30 but exceeds seed 10's non-target budget.
+        // Seed 40 can accept 20 and reaches 10 through it, which is already claimed.
+        nodes = array<RetainedNode>({{10, 8, 4}, {20, 5, 5}, {30, 2, 4}, {40, 8, 0}});
+        expected = {{10, 30}, {40, 20}};
+    }
+    SECTION("An undersized expansion releases all of its tentative members") {
+        // Seeds 10 and 30 can pair up but neither can afford 20's target deficit.
+        // Seed 40 has enough surplus to cross 20 and recover both nodes.
+        nodes = array<RetainedNode>({{10, 4, 4}, {20, 3, 4}, {30, 4, 4}, {40, 8, 4}});
+        min_nodes = 3;
+        expected = {{40, 20, 10, 30}};
+    }
+
+    // The undirected path is 30 -- 10 -- 20 -- 40.
+    QueryResults results;
+    internal::grow_subgraphs(
+        internal::GraphTopology({0, 2, 4, 5, 6}, array<std::size_t>({1, 2, 0, 3, 0, 1})),
+        nodes, 8, 4, 4, min_nodes, std::nullopt, results
+    );
+    CHECK(results.subgraphs == expected);
 }
 
 TEST_CASE_METHOD(QuerySample, "Representative selection combines forward and reverse support", "[query]") {

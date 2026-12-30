@@ -11,6 +11,15 @@
 #include "seqwin/query.hpp"
 
 namespace seqwin::test {
+namespace {
+
+std::string read_output(const std::string& path) {
+    std::ifstream input(path, std::ios::binary);
+    REQUIRE(input.is_open());
+    return std::string(std::istreambuf_iterator<char>(input), {});
+}
+
+} // namespace
 
 TEST_CASE("A shared target record survives construction, validation and query", "[pipeline]") {
     TempDir dir;
@@ -63,15 +72,36 @@ TEST_CASE("FASTA and CSV describe the returned signature and its source interval
     CHECK(sig.n_kmers == 4);
     CHECK(sig.n_repeats == 1);
 
-    const auto read = [](const std::string& path) {
-        std::ifstream input(path, std::ios::binary);
-        REQUIRE(input.is_open());
-        return std::string(std::istreambuf_iterator<char>(input), {});
-    };
-    CHECK(read(*config.fasta_path) == ">1-marker,1-2:10\nAACCGTTA\n");
-    CHECK(read(*config.csv_path) ==
+    CHECK(read_output(*config.fasta_path) == ">1-marker,1-2:10\nAACCGTTA\n");
+    CHECK(read_output(*config.csv_path) ==
           "fasta_header,length,f_tar,n_kmers,n_repeats\n"
           "\"1-marker,1-2:10\",8,0.5,4,1\n");
+}
+
+TEST_CASE("Signature FASTA wraps at 80 bases and CSV escapes quoted record IDs", "[pipeline]") {
+    TempDir dir;
+    const std::string first_line = std::string(79, 'A') + 'C';
+    const std::string tail = "GTTACGA";
+    const std::vector<std::string> paths{
+        dir.write("target.fa", ">marker,\"A\"\n" + first_line + tail + "\n"),
+        dir.write("background.fa", ">short\nACGT\n")
+    };
+    const std::array targets{true, false};
+    auto config = query_config();
+    // Each of the eight 80-mers has its first C at a different position.
+    config.kmerlen = 80;
+    config.fasta_path = dir.path("wrapped.fa");
+    config.csv_path = dir.path("quoted.csv");
+    const auto graph = build(paths, config.kmerlen, config.windowsize);
+    const auto result = query(graph.view(), paths, targets, config);
+    REQUIRE(result.signatures.size() == 1);
+    const auto& signature = result.signatures.front();
+    CHECK(signature.stop - signature.start == first_line.size() + tail.size());
+
+    CHECK(read_output(*config.fasta_path) == ">0-marker,\"A\"-0:87\n" + first_line + "\n" + tail + "\n");
+    CHECK(read_output(*config.csv_path) ==
+          "fasta_header,length,f_tar,n_kmers,n_repeats\n"
+          "\"0-marker,\"\"A\"\"-0:87\",87,1,8,1\n");
 }
 
 } // namespace seqwin::test

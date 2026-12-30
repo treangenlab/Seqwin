@@ -85,9 +85,7 @@ if(SEQWIN_BUILD_TESTS)
         tests/test_pipeline.cpp
         tests/test_radix_sort.cpp
     )
-    set_source_files_properties(tests/test_radix_sort.cpp PROPERTIES
-        INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    )
+    target_include_directories(seqwin_tests PRIVATE src vendor)
     target_link_libraries(seqwin_tests PRIVATE seqwin::core Catch2::Catch2WithMain ZLIB::ZLIBSTATIC)
 
     include(Catch)

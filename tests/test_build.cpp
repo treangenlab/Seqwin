@@ -4,12 +4,16 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "fixtures.hpp"
 #include "seqwin/build.hpp"
+#include "seqwin/build_worker_graph.hpp"
 
 namespace seqwin::test {
 namespace {
@@ -103,6 +107,71 @@ TEST_CASE("Build respects short records and rightmost ties at the window boundar
     REQUIRE(graph.edges.size() == 1);
     CHECK(graph.edges[0].first == graph.edges[0].second);
     CHECK(graph.edges[0].weight == 1);
+}
+
+TEST_CASE("Build preserves occurrences and edges across minimizer batches", "[build]") {
+    TempDir dir;
+    constexpr std::uint32_t batch_size = 1024;
+    constexpr std::size_t kmerlen = 5;
+    // A one-k-mer window emits every position. The first record has one full
+    // batch of AAAAA followed by AAAAC. Their adjacency crosses the batch boundary.
+    const std::vector<std::string> paths{dir.write(
+        "batches.fa", ">long\n" + std::string(batch_size + kmerlen - 1, 'A') +
+                          "C\n>short\nAAAAC\n"
+    )};
+    const auto graph = build(paths, kmerlen, 1);
+    REQUIRE_NOTHROW(validate_graph(graph.view(), true));
+    const auto nodes = graph.view().nodes;
+    REQUIRE(nodes.size() == 2);
+    REQUIRE(nodes.kmers.size() == batch_size + 2);
+    CHECK(std::ranges::equal(graph.record_offsets, std::array{0, 2}));
+
+    const std::size_t a = nodes.kmers.front().pos == 0 ? 0 : 1;
+    const std::size_t b = 1 - a;
+    const auto a_kmers = nodes.kmers.subspan(nodes.offsets[a], nodes.offsets[a + 1] - nodes.offsets[a]);
+    CHECK(std::ranges::equal(a_kmers, std::views::iota(std::uint32_t{0}, batch_size), {}, &Kmer::pos));
+    CHECK(std::ranges::all_of(a_kmers, [](Kmer kmer) { return kmer.record_idx == 0; }));
+    const auto b_kmers = nodes.kmers.subspan(nodes.offsets[b], nodes.offsets[b + 1] - nodes.offsets[b]);
+    REQUIRE(b_kmers.size() == 2);
+    CHECK(b_kmers[0].pos == batch_size);
+    CHECK(b_kmers[0].record_idx == 0);
+    CHECK(b_kmers[1].pos == 0);
+    CHECK(b_kmers[1].record_idx == 1);
+
+    // The two AAAAC occurrences straddle a record boundary and cannot form an edge.
+    REQUIRE(graph.edges.size() == 2);
+    CHECK(std::ranges::any_of(graph.edges, [a](Edge edge) {
+        return edge.first == a && edge.second == a && edge.weight == 1;
+    }));
+    CHECK(std::ranges::any_of(graph.edges, [](Edge edge) {
+        return edge.first == 0 && edge.second == 1 && edge.weight == 1;
+    }));
+    check_graph(build(paths, kmerlen, 1, 1, true), graph);
+}
+
+TEST_CASE("Segment consumption visits each element in reverse index order", "[build]") {
+    constexpr std::size_t segment_elements = 4;
+    using Segments = ankerl::unordered_dense::segmented_vector<
+        std::size_t, std::allocator<std::size_t>, segment_elements * sizeof(std::size_t)
+    >;
+    // Empty, one full segment, two full segments, and two full plus a partial.
+    for (const auto size : {std::size_t{0}, segment_elements, 2 * segment_elements,
+                           2 * segment_elements + 1}) {
+        CAPTURE(size);
+        Segments values;
+        for (std::size_t i = 0; i < size; ++i) {
+            values.emplace_back(i + 10);
+        }
+        auto remaining = size;
+        internal::consume_segments(values, [&](std::size_t index, std::size_t value) {
+            REQUIRE(remaining > 0);
+            --remaining;
+            CHECK(index == remaining);
+            CHECK(value == remaining + 10);
+        });
+        CHECK(remaining == 0);
+        CHECK(values.empty());
+    }
 }
 
 TEST_CASE("Gzip and plain FASTA yield the same graph", "[build]") {
