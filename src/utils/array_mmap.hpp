@@ -27,7 +27,7 @@ public:
 
         try {
             const std::span file(mapping_.data(), mapping_.size());
-            header_ = parse_npy_header<T>(std::as_bytes(file));
+            header_ = npy::parse_header<T>(std::as_bytes(file));
         } catch (const std::invalid_argument& e) {
             throw std::invalid_argument(path.string() + ": " + e.what());
         }
@@ -53,7 +53,7 @@ public:
 
 private:
     mio::mmap_source mapping_;
-    NpyHeader header_;
+    npy::Header header_;
 };
 
 } // namespace seqwin::utils

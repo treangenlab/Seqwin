@@ -10,7 +10,6 @@
 #include "utils/npy.hpp"
 
 namespace seqwin {
-namespace utils {
 
 static_assert(sizeof(std::size_t) == 8, "Seqwin graph I/O requires a 64-bit platform");
 
@@ -21,7 +20,7 @@ static_assert(offsetof(Kmer, pos) == 0);
 static_assert(offsetof(Kmer, record_idx) == 4);
 
 template <>
-struct NpyDtype<Kmer> {
+struct npy::Dtype<Kmer> {
     static constexpr std::string_view descr = "[('pos', '<u4'), ('record_idx', '<u4')]";
 };
 
@@ -33,12 +32,10 @@ static_assert(offsetof(Edge, second) == 8);
 static_assert(offsetof(Edge, weight) == 16);
 
 template <>
-struct NpyDtype<Edge> {
+struct npy::Dtype<Edge> {
     static constexpr std::string_view descr =
         "[('first', '<u8'), ('second', '<u8'), ('weight', '<u8')]";
 };
-
-} // namespace utils
 
 struct GraphMmap::Storage {
     utils::ArrayMmap<Kmer> kmers;
@@ -96,14 +93,14 @@ void save_graph(
         throw std::invalid_argument("Expected an existing graph directory: " + path.string());
     }
     const auto view = graph.view();
-    utils::write_npy(path / "kmers.npy", view.nodes.kmers);
-    utils::write_npy(path / "offsets.npy", view.nodes.offsets);
-    utils::write_npy(path / "prevalences.npy", view.nodes.prevalences);
-    utils::write_npy(path / "hashes.npy", view.nodes.hashes);
-    utils::write_npy(path / "edges.npy", view.edges);
-    utils::write_npy(path / "record_offsets.npy", view.record_offsets);
-    utils::write_npy(path / "assembly_nodes.npy", view.assembly_nodes);
-    utils::write_npy(path / "node_offsets.npy", view.node_offsets);
+    npy::write(path / "kmers.npy", view.nodes.kmers);
+    npy::write(path / "offsets.npy", view.nodes.offsets);
+    npy::write(path / "prevalences.npy", view.nodes.prevalences);
+    npy::write(path / "hashes.npy", view.nodes.hashes);
+    npy::write(path / "edges.npy", view.edges);
+    npy::write(path / "record_offsets.npy", view.record_offsets);
+    npy::write(path / "assembly_nodes.npy", view.assembly_nodes);
+    npy::write(path / "node_offsets.npy", view.node_offsets);
 }
 
 GraphMmap load_graph(

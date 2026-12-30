@@ -17,25 +17,25 @@
 #include <system_error>
 #include <type_traits>
 
-namespace seqwin::utils {
+namespace seqwin::npy {
 namespace detail {
 
 static_assert(CHAR_BIT == 8);
 static_assert(std::endian::native == std::endian::little, "NPY requires little-endian storage");
 
-inline constexpr std::string_view npy_v1_magic{"\x93NUMPY\x01\x00", 8};
-inline constexpr std::size_t npy_preamble_size = npy_v1_magic.size() + 2;
-inline constexpr std::size_t npy_alignment = 64;
-inline constexpr std::string_view npy_descr_prefix = "{'descr': ";
-inline constexpr std::string_view npy_shape_prefix = ", 'fortran_order': False, 'shape': (";
-inline constexpr std::string_view npy_shape_suffix = ",), }";
+inline constexpr std::string_view v1_magic{"\x93NUMPY\x01\x00", 8};
+inline constexpr std::size_t preamble_size = v1_magic.size() + 2;
+inline constexpr std::size_t alignment = 64;
+inline constexpr std::string_view descr_prefix = "{'descr': ";
+inline constexpr std::string_view shape_prefix = ", 'fortran_order': False, 'shape': (";
+inline constexpr std::string_view shape_suffix = ",), }";
 
 } // namespace detail
 
 /**
  * @brief Element count and file-relative payload offset of a validated NPY array.
  */
-struct NpyHeader {
+struct Header {
     std::size_t count;
     std::size_t payload_offset;
 };
@@ -45,7 +45,7 @@ struct NpyHeader {
  * Specializations must provide a `descr` literal that matches the element's byte layout.
  */
 template <typename T>
-struct NpyDtype {
+struct Dtype {
     static_assert(
         std::is_integral_v<T> && std::is_unsigned_v<T> &&
         (sizeof(T) == 4 || sizeof(T) == 8) &&
@@ -61,30 +61,30 @@ struct NpyDtype {
  * @throws `std::invalid_argument` If the file format, dtype, or size is invalid.
  */
 template <typename T>
-NpyHeader parse_npy_header(std::span<const std::byte> file) {
+Header parse_header(std::span<const std::byte> file) {
     static_assert(std::is_trivially_copyable_v<T>, "NPY elements must be trivially copyable");
 
-    const auto magic_size = detail::npy_v1_magic.size();
+    const auto magic_size = detail::v1_magic.size();
     if (
-        file.size() < detail::npy_preamble_size ||
+        file.size() < detail::preamble_size ||
         std::string_view(reinterpret_cast<const char*>(file.data()), magic_size) !=
-            detail::npy_v1_magic
+            detail::v1_magic
     ) {
         throw std::invalid_argument("Invalid NPY preamble or unsupported version");
     }
 
     const auto header_length = std::to_integer<std::size_t>(file[magic_size]) |
         (std::to_integer<std::size_t>(file[magic_size + 1]) << 8);
-    if (header_length > file.size() - detail::npy_preamble_size) {
+    if (header_length > file.size() - detail::preamble_size) {
         throw std::invalid_argument("Invalid NPY header length");
     }
-    const auto payload_offset = detail::npy_preamble_size + header_length;
-    if (payload_offset % detail::npy_alignment != 0) {
+    const auto payload_offset = detail::preamble_size + header_length;
+    if (payload_offset % detail::alignment != 0) {
         throw std::invalid_argument("Invalid NPY payload alignment");
     }
 
     std::string_view header(
-        reinterpret_cast<const char*>(file.data() + detail::npy_preamble_size),
+        reinterpret_cast<const char*>(file.data() + detail::preamble_size),
         header_length
     );
     const auto consume = [&](std::string_view prefix) {
@@ -95,9 +95,9 @@ NpyHeader parse_npy_header(std::span<const std::byte> file) {
         return true;
     };
     if (
-        !consume(detail::npy_descr_prefix) ||
-        !consume(NpyDtype<T>::descr) ||
-        !consume(detail::npy_shape_prefix)
+        !consume(detail::descr_prefix) ||
+        !consume(Dtype<T>::descr) ||
+        !consume(detail::shape_prefix)
     ) {
         throw std::invalid_argument("Invalid NPY header, dtype, or storage order");
     }
@@ -115,9 +115,9 @@ NpyHeader parse_npy_header(std::span<const std::byte> file) {
     }
     header.remove_prefix(count_end - header.data());
     if (
-        !consume(detail::npy_shape_suffix) ||
+        !consume(detail::shape_suffix) ||
         header.empty() ||
-        header.size() > detail::npy_alignment ||
+        header.size() > detail::alignment ||
         header.back() != '\n' ||
         header.substr(0, header.size() - 1).find_first_not_of(' ') != std::string_view::npos
     ) {
@@ -140,7 +140,7 @@ NpyHeader parse_npy_header(std::span<const std::byte> file) {
  * @throws `std::runtime_error` If the file cannot be opened or written.
  */
 template <typename T>
-void write_npy(
+void write(
     const std::filesystem::path& path,
     std::span<const T> values
 ) {
@@ -148,14 +148,14 @@ void write_npy(
 
     std::string header = std::format(
         "{}{}{}{}{}",
-        detail::npy_descr_prefix,
-        NpyDtype<T>::descr,
-        detail::npy_shape_prefix,
+        detail::descr_prefix,
+        Dtype<T>::descr,
+        detail::shape_prefix,
         values.size(),
-        detail::npy_shape_suffix
+        detail::shape_suffix
     );
-    const auto unpadded_size = detail::npy_preamble_size + header.size() + 1;
-    const auto alignment = detail::npy_alignment;
+    const auto unpadded_size = detail::preamble_size + header.size() + 1;
+    const auto alignment = detail::alignment;
     header.append((alignment - unpadded_size % alignment) % alignment, ' ');
     header.push_back('\n');
     if (header.size() > std::numeric_limits<std::uint16_t>::max()) {
@@ -170,7 +170,7 @@ void write_npy(
     if (!out) {
         throw std::runtime_error("Unable to open NPY for writing: " + path.string());
     }
-    out.write(detail::npy_v1_magic.data(), detail::npy_v1_magic.size());
+    out.write(detail::v1_magic.data(), detail::v1_magic.size());
     out.write(header_length, sizeof(header_length));
     out.write(header.data(), header.size());
 
@@ -193,4 +193,4 @@ void write_npy(
     }
 }
 
-} // namespace seqwin::utils
+} // namespace seqwin::npy
