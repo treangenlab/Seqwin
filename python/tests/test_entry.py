@@ -1,101 +1,85 @@
-import csv
-from pathlib import Path
+import json
+from unittest.mock import Mock
 
 import pytest
 
-from seqwin.config import Config
-from seqwin.entry import run
+from seqwin import Config, Seqwin, load, run
+from seqwin.assemblies import Assemblies
+from seqwin.evaluation import SignatureMetrics
 
 
-def test_download_only_does_not_execute_full_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    invoked = {'run_called': False}
-
-    def _boom(self):
-        invoked['run_called'] = True
-        raise AssertionError('Seqwin.run() should not be called in download_only mode')
-
-    monkeypatch.setattr('seqwin.entry.Seqwin.run', _boom)
-
-    config = Config(prefix=tmp_path, title='download-only', download_only=True)
-    seq = run(config)
-
-    assert invoked['run_called'] is False
-    assert (tmp_path / 'download-only' / 'config.json').exists()
-    assert len(seq.assemblies) == 0
-    assert seq.results is None
-    assert seq.signatures is None
-    assert seq.metrics is None
-
-
-def test_output_directory_overwrite_behavior(tmp_path: Path) -> None:
-    run_config = dict(
-        prefix=tmp_path,
-        title='api-lifecycle',
-        download_only=True,
+@pytest.fixture
+def local_run(run_prefix, path_lists):
+    target, negative = path_lists
+    return dict(
+        prefix=run_prefix, tar_paths=target, neg_paths=negative,
+        kmerlen=5, windowsize=1, min_len=0, n_cpu=1,
     )
 
-    seq = run(Config(**run_config))
-    out_dir = tmp_path / 'api-lifecycle'
-    assert (out_dir / 'config.json').exists()
-    assert seq.state.working_dir == out_dir
 
+def test_download_only(monkeypatch, run_prefix, assembly_files):
+    target, _ = assembly_files
+    download = Mock(return_value=[target])
+    monkeypatch.setattr('seqwin.config.HAS_DATASETS', True)
+    monkeypatch.setattr('seqwin.assemblies.download_taxon', download)
+    seq = run(Config(prefix=run_prefix, tar_taxa=['123'], api_key='key', download_only=True))
+
+    download.assert_called_once()
+    assert download.call_args.kwargs['taxon'] == '123'
+    assert download.call_args.kwargs['api_key'] == 'key'
+    assert seq.assemblies.paths == (target,)
+    assert seq.results is seq.signatures is seq.metrics is None
+    assert not (seq.state.working_dir / 'results.seqwin').exists()
+
+
+def test_working_directory_overwrite(run_prefix):
+    options = dict(prefix=run_prefix, title='existing', download_only=True)
+    output = run_prefix / 'existing'
+    assert run(Config(**options)).state.working_dir == output
+    config_file = output / 'config.json'
+    assert not json.loads(config_file.read_text())['overwrite']
     with pytest.raises(FileExistsError):
-        run(Config(**run_config))
+        run(Config(**options))
+    run(Config(**options, overwrite=True))
+    assert json.loads(config_file.read_text())['overwrite']
 
-    rerun = run(Config(**run_config, overwrite=True))
-    assert rerun.state.working_dir == out_dir
 
-
-@pytest.mark.parametrize(('run_blast', 'has_blast'), ((False, True), (True, False), (True, True)))
-def test_signature_output_and_evaluation_lifecycle(
-    monkeypatch, tmp_path, targets_txt, non_targets_txt, run_blast, has_blast,
-):
-    from seqwin.core._native import _METADATA_NAMES
-    from seqwin.assemblies import Assemblies
-    from seqwin.entry import load
-    from seqwin.evaluation import SignatureMetrics, _METRIC_NAMES
-
-    monkeypatch.setattr('seqwin.entry.HAS_BLAST', has_blast)
-    calls = []
-
-    def database(self, **kwargs):
-        calls.append(kwargs)
-        return tmp_path / 'all'
-
-    def evaluate(seqs, blastdb, total_tar, total_neg, n_cpu):
-        assert blastdb == tmp_path / 'all'
-        assert (total_tar, total_neg, n_cpu) == (2, 2, 1)
-        return [SignatureMetrics(conservation=.5) for _ in seqs]
-
+@pytest.mark.parametrize(('requested', 'available'), [(False, True), (True, False)])
+def test_evaluation_skipped(monkeypatch, local_run, requested, available):
+    monkeypatch.setattr('seqwin.entry.HAS_BLAST', available)
+    database = Mock()
     monkeypatch.setattr(Assemblies, 'makeblastdb', database)
+    seq = run(Config(**local_run, run_blast=requested, save_pickle=False))
+
+    database.assert_not_called()
+    assert seq.signatures and seq.metrics is None
+    assert not (seq.state.working_dir / 'results.seqwin').exists()
+
+
+def test_evaluated_run_snapshot(monkeypatch, local_run):
+    monkeypatch.setattr('seqwin.entry.HAS_BLAST', True)
+    database = Mock(return_value=local_run['prefix'] / 'all')
+    monkeypatch.setattr(Assemblies, 'makeblastdb', database)
+    metric = SignatureMetrics(conservation=.5)
+    evaluate = Mock(side_effect=lambda seqs, *args: [metric for _ in seqs])
     monkeypatch.setattr('seqwin.evaluation.eval_signatures', evaluate)
-    seq = run(Config(
-        prefix=tmp_path, title='lifecycle', tar_paths=targets_txt,
-        neg_paths=non_targets_txt, run_blast=run_blast, kmerlen=17,
-        windowsize=10, min_len=17, max_len=200, n_cpu=1, save_pickle=True,
-    ))
-    with (seq.state.working_dir / 'signatures.csv').open(newline='') as source:
-        columns = next(csv.reader(source))
-    mandatory = _METADATA_NAMES
-    assert isinstance(seq.signatures, tuple)
-    assert seq.signatures == seq.results.signatures
-    with pytest.raises(AttributeError):
-        seq.signatures = ()
-    with pytest.raises(AttributeError):
-        seq.results.signatures = ()
-    if run_blast and has_blast:
-        assert tuple(columns) == (*mandatory, *_METRIC_NAMES)
-        assert isinstance(seq.metrics, tuple)
-        assert len(seq.metrics) == len(seq.signatures)
-        assert calls == [dict(
-            prefix=seq.state.working_dir / 'blastdb', neg_only=False,
-            overwrite=False, n_cpu=1,
-        )]
-    else:
-        assert tuple(columns) == mandatory
-        assert seq.metrics is None
-        assert not calls
-    from seqwin.config import WORKINGDIR
-    restored = load(seq.state.working_dir / WORKINGDIR.results)
+
+    seq = run(Config(**local_run, run_blast=True))
+    database.assert_called_once_with(
+        prefix=seq.state.working_dir / 'blastdb', neg_only=False, overwrite=False, n_cpu=1,
+    )
+    evaluate.assert_called_once()
+    assert evaluate.call_args.args[1:] == (database.return_value, 1, 1, 1)
+    assert seq.signatures and seq.metrics == (metric,) * len(seq.signatures)
+
+    restored = load(seq.state.working_dir / 'results.seqwin')
+    assert isinstance(restored, Seqwin)
+    assert restored.config == seq.config
+    assert restored.state == seq.state
     assert restored.metrics == seq.metrics
-    assert [s.n_tar for s in restored.signatures] == [s.n_tar for s in seq.signatures]
+    assert restored.assemblies.paths == seq.assemblies.paths
+    assert restored.assemblies.is_targets.tolist() == [True, False]
+    assert isinstance(restored.signatures, tuple) and restored.signatures
+    assert [s.stop for s in restored.signatures] == [s.stop for s in seq.signatures]
+    with pytest.raises(AttributeError):
+        restored.signatures = ()

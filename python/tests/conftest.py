@@ -1,45 +1,31 @@
-from pathlib import Path
-
 import pytest
 
-from seqwin.utils import read_text
+from seqwin.config import config_logger
 
 
 @pytest.fixture(scope='session')
-def tests_root() -> Path:
-    return Path(__file__).resolve().parent
+def assembly_files(tmp_path_factory):
+    root = tmp_path_factory.mktemp('assemblies')
+    target = root / 'targets' / 'marker.fa'
+    negative = root / 'non-targets' / 'background.fa'
+    for path, sequence in [(target, 'AACCGTTA'), (negative, 'CCCCCCCC')]:
+        path.parent.mkdir()
+        path.write_text(f'>{path.stem}\n{sequence}\n')
+    return target, negative
 
 
 @pytest.fixture(scope='session')
-def fixtures_dir(tests_root: Path) -> Path:
-    return tests_root / 'fixtures'
+def path_lists(assembly_files):
+    lists = []
+    for path in assembly_files:
+        listing = path.parent.with_suffix('.txt')
+        listing.write_text(f'{path.parent.name}/{path.name}\n')
+        lists.append(listing)
+    return lists
 
 
-@pytest.fixture(scope='session')
-def targets_dir(fixtures_dir: Path) -> Path:
-    return fixtures_dir / 'targets'
-
-
-@pytest.fixture(scope='session')
-def non_targets_dir(fixtures_dir: Path) -> Path:
-    return fixtures_dir / 'non-targets'
-
-
-@pytest.fixture(scope='session')
-def targets_txt(fixtures_dir: Path) -> Path:
-    return fixtures_dir / 'targets.txt'
-
-
-@pytest.fixture(scope='session')
-def non_targets_txt(fixtures_dir: Path) -> Path:
-    return fixtures_dir / 'non-targets.txt'
-
-
-@pytest.fixture(scope='session')
-def expected_fasta(fixtures_dir: Path) -> str:
-    return read_text(fixtures_dir / 'expected' / 'signatures.fasta')
-
-
-@pytest.fixture(scope='session')
-def expected_graph(fixtures_dir: Path) -> Path:
-    return fixtures_dir / 'expected' / 'graph'
+@pytest.fixture
+def run_prefix(tmp_path):
+    yield tmp_path
+    # Close the application log so later native calls cannot write to this run.
+    config_logger()

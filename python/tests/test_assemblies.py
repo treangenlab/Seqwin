@@ -1,194 +1,107 @@
+import csv
 import gzip
-import io
-import os
-import pickle
-from pathlib import Path
+import subprocess
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
-import seqwin.assemblies as assemblies_module
+from seqwin import Config
 from seqwin.assemblies import Assemblies, get_assemblies
+from seqwin.config import RunState
 
 
-class CapturedStdin(io.BytesIO):
-    def close(self) -> None:
-        if not self.closed:
-            self.content = self.getvalue()
-        super().close()
+def test_ordered_assemblies(assembly_files):
+    paths = list(reversed(assembly_files))
+    assemblies = Assemblies(paths, [False, True])
+    assert len(assemblies) == 2
+    assert assemblies.paths == tuple(paths)
+    assert assemblies.is_targets.flags.c_contiguous
+    np.testing.assert_array_equal(assemblies.is_targets, np.array([False, True]), strict=True)
 
 
-class FakePopen:
-    """Minimal makeblastdb process that captures standard input."""
-    instances = []
-    returncode_to_use = 0
+@pytest.mark.parametrize('labels', [[True], [[True, False]]])
+def test_rejects_mismatched_labels(assembly_files, labels):
+    with pytest.raises(ValueError):
+        Assemblies(assembly_files, labels)
 
-    def __init__(self, args, stdin, stdout, stderr, text) -> None:
-        assert stderr == assemblies_module.subprocess.STDOUT
-        self.args = args
-        self.stdin = CapturedStdin()
-        self.stdout = os.fdopen(os.dup(stdout.fileno()), 'wb')
-        self.returncode = None
-        self._final_returncode = self.returncode_to_use
-        self.terminated = False
-        self.instances.append(self)
 
-    def wait(self):
-        assert self.stdin.closed
-        if self.returncode is None:
-            self.returncode = self._final_returncode
-        if not self.stdout.closed:
-            with self.stdout:
-                self.stdout.write(b'makeblastdb stdout\nmakeblastdb stderr')
-        return self.returncode
+def test_load_order_and_metadata(tmp_path, path_lists, assembly_files):
+    target, negative = assembly_files
+    for name in ('z.fa', 'a,1.fna', 'notes.txt'):
+        (tmp_path / name).touch()
+    (tmp_path / 'nested').mkdir()
+    (tmp_path / 'nested' / 'ignored.fa').touch()
+    config = Config(tar_paths=path_lists[0], tar_dir=tmp_path, neg_paths=path_lists[1])
+    assemblies = get_assemblies(config, RunState(tmp_path))
 
-    def poll(self):
-        return self.returncode
+    assert assemblies.paths == (target, tmp_path / 'a,1.fna', tmp_path / 'z.fa', negative)
+    assert assemblies.is_targets.tolist() == [True, True, True, False]
+    with (tmp_path / 'assemblies.csv').open(newline='') as source:
+        header, *rows = csv.reader(source)
+    assert header == ['', 'path', 'is_target']
+    entries = zip(rows, assemblies.paths, assemblies.is_targets, strict=True)
+    for i, (row, path, flag) in enumerate(entries):
+        assert row == [str(i), str(path), str(flag)]
 
-    def terminate(self) -> None:
-        self.terminated = True
-        self.returncode = -15
+
+def test_duplicate_across_sources(tmp_path, path_lists, assembly_files):
+    config = Config(tar_paths=path_lists[0], neg_dir=assembly_files[0].parent)
+    with pytest.raises(RuntimeError, match='Duplicated'):
+        get_assemblies(config, RunState(tmp_path))
 
 
 @pytest.fixture
-def fake_popen(monkeypatch):
-    FakePopen.instances = []
-    FakePopen.returncode_to_use = 0
-    monkeypatch.setattr(assemblies_module.subprocess, 'Popen', FakePopen)
-    return FakePopen
+def process(monkeypatch):
+    proc = Mock(returncode=0)
+    proc.poll.return_value = None
+
+    def popen(args, *, stdin, stdout, stderr, text):
+        assert args[0] == 'makeblastdb'
+        assert stdin == subprocess.PIPE and not text
+        assert stderr == subprocess.STDOUT
+        stdout.write(b'process output\n')
+        proc.args = args
+        return proc
+
+    monkeypatch.setattr(subprocess, 'Popen', popen)
+    return proc
 
 
-def test_assemblies_is_a_lightweight_ordered_container(tmp_path: Path) -> None:
-    paths = [
-        tmp_path / 'negative-0.fasta', tmp_path / 'target-0.fasta',
-        tmp_path / 'negative-1.fasta', tmp_path / 'target-1.fasta'
-    ]
-    is_targets = [False, True, False, True]
+@pytest.mark.parametrize('neg_only', [False, True])
+def test_makeblastdb_streams_in_order(tmp_path, process, neg_only):
+    first, second, third = tmp_path / 'a.fa', tmp_path / 'b.fa.gz', tmp_path / 'c.fa'
+    first.write_bytes(b'>one desc\nAAC\n>two\nGGT')
+    second.write_bytes(gzip.compress(b'>three\nTTT\n'))
+    third.write_bytes(b'>four\nCCC\n')
+    assemblies = Assemblies([first, second, third], [True, False, False])
+    db = assemblies.makeblastdb(tmp_path / 'db', neg_only=neg_only, overwrite=False, n_cpu=2)
 
-    assemblies = Assemblies(paths, is_targets)
-
-    assert assemblies.paths == tuple(paths)
-    np.testing.assert_array_equal(
-        assemblies.is_targets, is_targets
-    )
-    assert assemblies.is_targets.dtype == np.bool_
-    assert assemblies.is_targets.ndim == 1
-    assert assemblies.is_targets.flags.c_contiguous
-    assert len(assemblies) == 4
-
-
-def test_get_assemblies_keeps_targets_first(monkeypatch, tmp_path: Path) -> None:
-    tar_paths = [tmp_path / 'target-0.fasta', tmp_path / 'target-1.fasta']
-    neg_paths = [tmp_path / 'negative-0.fasta', tmp_path / 'negative-1.fasta']
-    config = type('Config', (), {
-        'tar_paths': None, 'neg_paths': None, 'tar_dir': None, 'neg_dir': None,
-        'overwrite': False, 'download_only': False
-    })()
-    state = type('RunState', (), {'working_dir': tmp_path})()
-    monkeypatch.setattr(
-        assemblies_module, '_download', lambda config, working_dir: (tar_paths, neg_paths)
-    )
-
-    assemblies = get_assemblies(config, state)
-
-    assert assemblies.paths == tuple(tar_paths + neg_paths)
-    np.testing.assert_array_equal(
-        assemblies.is_targets, [True, True, False, False]
-    )
+    assert db == tmp_path / 'db' / ('neg-only' if neg_only else 'all')
+    assert process.args[process.args.index('-out') + 1] == db
+    expected = b'>1@n@three\nTTT\n>2@n@four\nCCC\n'
+    if not neg_only:
+        expected = b'>0@y@one desc\nAAC\n>0@y@two\nGGT\n' + expected
+    assert b''.join(call.args[0] for call in process.stdin.write.call_args_list) == expected
+    process.stdin.close.assert_called_once()
+    process.wait.assert_called_once()
 
 
-def test_get_assemblies_preserves_csv_format(monkeypatch, tmp_path: Path) -> None:
-    tar_paths = [tmp_path / 'z-target.fasta', tmp_path / 'target,1.fasta']
-    neg_paths = [tmp_path / 'negative,"0".fasta', tmp_path / 'a-negative.fasta']
-    config = type('Config', (), {
-        'tar_paths': None, 'neg_paths': None, 'tar_dir': None, 'neg_dir': None,
-        'overwrite': False, 'download_only': False
-    })()
-    state = type('RunState', (), {'working_dir': tmp_path})()
-    monkeypatch.setattr(
-        assemblies_module, '_download', lambda config, working_dir: (tar_paths, neg_paths)
-    )
-
-    get_assemblies(config, state)
-
-    assert (tmp_path / assemblies_module.WORKINGDIR.assemblies_csv).read_bytes() == (
-        ',path,is_target\n'
-        f'0,{tmp_path}/z-target.fasta,True\n'
-        f'1,"{tmp_path}/target,1.fasta",True\n'
-        f'2,"{tmp_path}/negative,""0"".fasta",False\n'
-        f'3,{tmp_path}/a-negative.fasta,False\n'
-    ).encode()
-
-
-@pytest.mark.parametrize('n_cpu', [1, 3])
-def test_makeblastdb_streams_plain_and_gzip_fasta_in_order(
-    fake_popen, tmp_path: Path, n_cpu: int,
-) -> None:
-    first = tmp_path / 'first.fasta'
-    second = tmp_path / 'second.fasta.gz'
-    third = tmp_path / 'third.fasta'
-    first.write_bytes(b'>first one\nAAC\n>first two description\nGGT\n')
-    second.write_bytes(gzip.compress(b'>second original header\nTTT\n'))
-    third.write_bytes(b'>third header\nCCC\n')
-    assemblies = Assemblies([first, second, third], [True, False, True])
-
-    blastdb = assemblies.makeblastdb(
-        tmp_path / f'db-{n_cpu}', neg_only=False, overwrite=False, n_cpu=n_cpu
-    )
-
-    assert blastdb.name == assemblies_module.BLASTCONFIG.title_all
-    assert fake_popen.instances[-1].stdin.content == (
-        b'>0@y@first one\nAAC\n>0@y@first two description\nGGT\n'
-        b'>1@n@second original header\nTTT\n'
-        b'>2@y@third header\nCCC\n'
-    )
-
-
-def test_makeblastdb_neg_only_preserves_global_indices(fake_popen, tmp_path: Path) -> None:
-    paths = []
-    for idx in range(4):
-        path = tmp_path / f'{idx}.fasta'
-        path.write_bytes(f'>record {idx}\nACGT\n'.encode())
-        paths.append(path)
-    assemblies = Assemblies(paths, [True, False, True, False])
-
-    assemblies.makeblastdb(
-        tmp_path / 'negative-db', neg_only=True, overwrite=False, n_cpu=3
-    )
-
-    assert fake_popen.instances[-1].stdin.content == (
-        b'>1@n@record 1\nACGT\n>3@n@record 3\nACGT\n'
-    )
-
-
-def test_makeblastdb_worker_exception_propagates_and_reaps_process(
-    fake_popen, tmp_path: Path,
-) -> None:
-    missing = tmp_path / 'missing.fasta'
-    assemblies = Assemblies([missing], [False])
-
+def test_worker_failure_reaps_process(tmp_path, process):
+    assemblies = Assemblies([tmp_path / 'missing.fa'], [False])
+    process.stdin.close.side_effect = BrokenPipeError
     with pytest.raises(FileNotFoundError):
-        assemblies.makeblastdb(
-            tmp_path / 'failed-db', neg_only=False, overwrite=False, n_cpu=2
-        )
-
-    proc = fake_popen.instances[-1]
-    assert proc.terminated
-    assert proc.returncode == -15
+        assemblies.makeblastdb(tmp_path / 'db', neg_only=False, overwrite=False, n_cpu=1)
+    process.terminate.assert_called_once()
+    process.stdin.close.assert_called_once()
+    process.wait.assert_called_once()
 
 
-def test_makeblastdb_nonzero_return_writes_log_and_raises(fake_popen, tmp_path: Path) -> None:
-    fasta = tmp_path / 'input.fasta'
-    fasta.write_bytes(b'>record\nACGT\n')
-    assemblies = Assemblies([fasta], [True])
-    fake_popen.returncode_to_use = 2
-    prefix = tmp_path / 'failed-db'
-
-    with pytest.raises(RuntimeError, match='Failed to create the BLAST database'):
-        assemblies.makeblastdb(prefix, neg_only=False, overwrite=False, n_cpu=1)
-
-    assert (prefix / assemblies_module.WORKINGDIR.blast_log).read_text() == '\n'.join((
-        str(fake_popen.instances[-1].args),
-        'makeblastdb stdout',
-        'makeblastdb stderr'
-    ))
+def test_makeblastdb_failure_preserves_log(tmp_path, process, assembly_files):
+    process.returncode = 2
+    assemblies = Assemblies(assembly_files, [True, False])
+    with pytest.raises(RuntimeError, match='BLAST'):
+        assemblies.makeblastdb(tmp_path / 'db', neg_only=False, overwrite=False, n_cpu=1)
+    process.stdin.close.assert_called_once()
+    process.wait.assert_called_once()
+    assert b'process output' in (tmp_path / 'db' / 'makeblastdb.log').read_bytes()

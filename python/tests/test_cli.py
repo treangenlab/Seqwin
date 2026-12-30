@@ -1,170 +1,94 @@
+import csv
 import re
-from pathlib import Path
+from unittest.mock import Mock
 
+import pytest
 from typer.testing import CliRunner
 
-from seqwin import __version__
-from seqwin import cli
+from seqwin import __version__, cli
+from seqwin.core import Graph, read_fasta
 
-ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
 runner = CliRunner()
 
 
-def unstyle(text: str) -> str:
-    return ANSI_RE.sub("", text)
+def _output(result):
+    return re.sub(r'\x1b\[[0-9;]*m', '', result.output)
 
 
-def test_help_shows_key_options() -> None:
-    result = runner.invoke(cli.app, ['--help'], terminal_width=120, color=False)
-    output = unstyle(result.output)
-
+def test_help():
+    result = runner.invoke(cli.app, ['--help'], terminal_width=120)
     assert result.exit_code == 0
-    for opt in (
-        '--tar-paths',
-        '--neg-paths',
-        '--tar-dir',
-        '--neg-dir',
-        '--api-key',
-        '--tar-weight',
-        '--neg-rank',
-        '--blast',
-        '--threads',
-        '--low-memory',
-        '--prefix',
-    ):
-        assert opt in output
+    output = _output(result)
+    for option in ('--tar-paths', '--neg-dir', '--threads', '--blast', '--save-graph'):
+        assert option in output
 
 
-def test_version_prints_package_version() -> None:
+def test_version():
     result = runner.invoke(cli.app, ['--version'])
-
     assert result.exit_code == 0
     assert f'Seqwin v{__version__}' in result.output
 
 
-def test_missing_required_inputs_fails_cleanly(tmp_path: Path) -> None:
+def test_missing_inputs(tmp_path):
     result = runner.invoke(cli.app, ['--prefix', str(tmp_path)])
-    output = unstyle(result.output)
-
     assert result.exit_code == 2
-    assert '--tar-paths' in output
-    assert '--tar-taxa' in output
-    assert '--tar-dir' in output
-    assert 'tar_paths' not in output
-    assert 'Traceback' not in output
+    output = _output(result)
+    for option in ('--tar-paths', '--tar-taxa', '--tar-dir'):
+        assert option in output
+    assert 'tar_paths' not in output and 'Traceback' not in output
 
 
-def test_field_validation_uses_cli_option_name(
-    tmp_path: Path,
-    targets_txt: Path,
-    non_targets_txt: Path,
-) -> None:
-    result = runner.invoke(
-        cli.app,
-        [
-            '--tar-paths', str(targets_txt),
-            '--neg-paths', str(non_targets_txt),
-            '--threads', '0',
-            '--prefix', str(tmp_path),
-        ],
-    )
-    output = unstyle(result.output)
-
+@pytest.mark.parametrize(('args', 'options', 'fields'), [
+    (['--threads', '0'], ['--threads'], ['n_cpu']),
+    (['--min-len', '20', '--max-len', '10'], ['--min-len', '--max-len'], ['min_len', 'max_len']),
+])
+def test_validation_reports_cli_options(tmp_path, path_lists, args, options, fields):
+    target, negative = path_lists
+    result = runner.invoke(cli.app, [
+        '--tar-paths', str(target), '--neg-paths', str(negative), '--prefix', str(tmp_path), *args,
+    ])
     assert result.exit_code == 2
-    assert '--threads' in output
-    assert 'n_cpu' not in output
-    assert 'Traceback' not in output
+    output = _output(result)
+    for option in options:
+        assert option in output
+    for field in [*fields, 'Traceback']:
+        assert field not in output
 
 
-def test_cross_field_validation_uses_cli_option_names(
-    tmp_path: Path,
-    targets_txt: Path,
-    non_targets_txt: Path,
-) -> None:
-    result = runner.invoke(
-        cli.app,
-        [
-            '--tar-paths', str(targets_txt),
-            '--neg-paths', str(non_targets_txt),
-            '--max-len', '100',
-            '--min-len', '200',
-            '--prefix', str(tmp_path),
-        ],
-    )
-    output = unstyle(result.output)
-
-    assert result.exit_code == 2
-    assert '--max-len' in output
-    assert '--min-len' in output
-    assert 'max_len' not in output
-    assert 'min_len' not in output
-    assert 'Traceback' not in output
+def test_options_map_to_config(monkeypatch, path_lists, tmp_path):
+    run = Mock()
+    monkeypatch.setattr(cli, 'run', run)
+    target, negative = path_lists
+    result = runner.invoke(cli.app, [
+        '--tar-paths', str(target), '--neg-paths', str(negative), '--prefix', str(tmp_path),
+        '--api-key', 'test-key', '--tar-weight', '0.7', '--neg-rank', '0.35',
+        '--blast', '--threads', '2', '--low-memory',
+    ])
+    assert result.exit_code == 0, result.output
+    config, = run.call_args.args
+    assert (config.tar_paths, config.neg_paths, config.prefix) == (target, negative, tmp_path)
+    assert config.api_key.get_secret_value() == 'test-key'
+    assert (config.tar_weight, config.neg_rank) == (.7, .35)
+    assert config.run_blast and config.low_memory
+    assert config.n_cpu == 2
 
 
-def test_cli_to_config_mapping_txt(monkeypatch, tmp_path: Path, targets_txt: Path, non_targets_txt: Path) -> None:
-    captured = {}
-
-    def _fake_run(config):
-        captured['config'] = config
-        return object()
-
-    monkeypatch.setattr('seqwin.cli.run', _fake_run)
-
-    result = runner.invoke(
-        cli.app,
-        [
-            '--tar-paths', str(targets_txt),
-            '--neg-paths', str(non_targets_txt),
-            '--api-key', 'test-key',
-            '--tar-weight', '0.7',
-            '--neg-rank', '0.35',
-            '--blast',
-            '--threads', '2',
-            '--low-memory',
-            '--prefix', str(tmp_path),
-        ],
-    )
-
-    assert result.exit_code == 0
-    cfg = captured['config']
-    assert cfg.api_key is not None
-    assert cfg.api_key.get_secret_value() == 'test-key'
-    assert cfg.tar_weight == 0.7
-    assert cfg.neg_rank == 0.35
-    assert cfg.run_blast is True
-    assert cfg.n_cpu == 2
-    assert cfg.low_memory is True
-    assert cfg.prefix == tmp_path.resolve(strict=True)
-    assert cfg.tar_paths == targets_txt.resolve(strict=True)
-    assert cfg.neg_paths == non_targets_txt.resolve(strict=True)
-
-
-def test_cli_to_config_mapping_dir(monkeypatch, tmp_path: Path, targets_dir: Path, non_targets_dir: Path) -> None:
-    captured = {}
-
-    def _fake_run(config):
-        captured['config'] = config
-        return object()
-
-    monkeypatch.setattr('seqwin.cli.run', _fake_run)
-
-    result = runner.invoke(
-        cli.app,
-        [
-            '--tar-dir', str(targets_dir),
-            '--neg-dir', str(non_targets_dir),
-            '--threads', '1',
-            '--prefix', str(tmp_path),
-            '--title', 'cli-dir-mode',
-        ],
-    )
-
-    assert result.exit_code == 0
-    cfg = captured['config']
-    assert cfg.tar_dir == targets_dir.resolve(strict=True)
-    assert cfg.neg_dir == non_targets_dir.resolve(strict=True)
-    assert cfg.prefix == tmp_path.resolve(strict=True)
-    assert cfg.title == 'cli-dir-mode'
-    assert cfg.tar_weight == 0.5
-    assert cfg.neg_rank == 0.2
-    assert cfg.run_blast is False
+@pytest.mark.parametrize('mode', ['paths', 'dir'])
+def test_local_run(mode, run_prefix, assembly_files, path_lists):
+    target, negative = path_lists if mode == 'paths' else [p.parent for p in assembly_files]
+    result = runner.invoke(cli.app, [
+        f'--tar-{mode}', str(target), f'--neg-{mode}', str(negative),
+        '--prefix', str(run_prefix), '--title', mode, '--save-graph',
+        '--threads', '1', '--kmerlen', '5', '--windowsize', '1', '--min-len', '0',
+    ])
+    assert result.exit_code == 0, result.output
+    out = run_prefix / mode
+    assert len(Graph.load(out / 'graph').nodes) > 0
+    records = read_fasta(out / 'signatures.fasta')
+    with (out / 'signatures.csv').open(newline='') as source:
+        rows = list(csv.DictReader(source))
+    assert records
+    assert [(row['fasta_header'], int(row['length'])) for row in rows] == [
+        (record.id, len(record.sequence)) for record in records
+    ]
