@@ -1,2 +1,0 @@
-non-targets/non-target-1.fasta
-non-targets/non-target-2.fasta

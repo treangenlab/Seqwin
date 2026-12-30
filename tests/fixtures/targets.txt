@@ -1,2 +1,0 @@
-targets/target-1.fasta
-targets/target-2.fasta

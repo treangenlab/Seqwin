@@ -7,7 +7,7 @@
 
 **Seqwin** is a lightning‑fast, memory‑efficient toolkit for discovering **signature sequences** (genomic markers) that balance **high sensitivity** with **high specificity**. It builds a minimizer‑based pan‑genome graph across target and neighboring non‑target genomes and extracts signature sequences using a novel graph algorithm. Signatures can be used for downstream assay design such as qPCR, ddPCR, amplicon sequencing, and hybrid capture probes.
 
-Seqwin computes minimizers with [ntHash](https://doi.org/10.1093/bioinformatics/btw397), using code adapted from [btllib](https://github.com/bcgsc/btllib) (licensed under the GNU General Public License v3.0). Seqwin uses hash maps from [ankerl::unordered_dense](https://github.com/martinus/unordered_dense) (licensed under the MIT License).
+Seqwin computes minimizers using [ntHash](https://github.com/BirolLab/ntHash) (licensed under the MIT License). Seqwin uses hash maps from [ankerl::unordered_dense](https://github.com/martinus/unordered_dense) (licensed under the MIT License).
 
 ---
 
@@ -83,11 +83,11 @@ You can also provide directories of genome FASTA files:
 seqwin --tar-dir targets/ --neg-dir non-targets/
 ```
 
-Examples can be found under [`tests/`](tests/). Use the [test script](tests/run_example.py) to download and run the test dataset.
+Examples can be found under [`examples/`](examples/). Use the [python script](examples/run_example.py) to download and run the test dataset.
 ```bash
 git clone https://github.com/treangenlab/Seqwin.git
-cd Seqwin/tests/
-python run_example.py
+cd Seqwin/
+python examples/run_example.py
 ```
 
 Expected runtime (with `--threads 8` or `-p 8`):

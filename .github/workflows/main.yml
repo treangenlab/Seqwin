@@ -11,6 +11,30 @@ permissions:
   contents: read
 
 jobs:
+  native:
+    name: C++ tests with ASan and UBSan
+    runs-on: ubuntu-24.04
+    env:
+      ASAN_OPTIONS: halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure native tests
+        run: |
+          cmake -S . -B build/tests \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DSEQWIN_BUILD_TESTS=ON \
+            -DSEQWIN_BUILD_PYTHON=OFF \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+
+      - name: Build native tests
+        run: cmake --build build/tests --target seqwin_tests --parallel
+
+      - name: Run native tests
+        run: ctest --test-dir build/tests --output-on-failure --no-tests=error
+
   smoke:
     name: ${{ matrix.runner }} / py${{ matrix.python-version }}
     runs-on: ${{ matrix.runner }}
@@ -58,9 +82,8 @@ jobs:
       - name: Run pytest suites
         run: |
           python -m pip install pytest
-          pytest -q tests/unit
-          pytest -q tests/smoke
+          pytest -q python/tests
 
       - name: Run integration test
         if: matrix.runner == 'ubuntu-24.04' && matrix.python-version == '3.10'
-        run: python tests/run_example.py
+        run: python examples/run_example.py
