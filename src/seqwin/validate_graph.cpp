@@ -202,6 +202,8 @@ void validate_edges(
 
 } // namespace
 
+namespace internal {
+
 void validate_graph(
     const GraphView& graph,
     bool full,
@@ -218,6 +220,12 @@ void validate_graph(
     validate_nodes(graph, n_assemblies, pool);
     validate_assembly_nodes(graph, n_assemblies, pool);
     validate_edges(graph, n_assemblies, pool);
+}
+
+} // namespace internal
+
+void Graph::validate(bool full, std::size_t n_cpu) const {
+    internal::validate_graph(view(), full, n_cpu);
 }
 
 } // namespace seqwin

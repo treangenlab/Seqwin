@@ -118,6 +118,7 @@ def _check_view(view, repeated, dtype):
 @pytest.mark.parametrize('empty', [False, True])
 def test_graph_round_trip(assembly_files, tmp_path, empty):
     graph = _build([] if empty else assembly_files)
+    graph.validate()
     graph.save(tmp_path)
     assert {p.name for p in tmp_path.iterdir()} == {f'{name}.npy' for name in GRAPH_DTYPES}
     mapped = Graph.load(str(tmp_path), full=True, n_cpu=2)

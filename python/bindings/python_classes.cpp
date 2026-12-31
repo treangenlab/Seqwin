@@ -1,16 +1,13 @@
-#include "bindings/python_classes.hpp"
+#include "bindings/python_bindings.hpp"
 
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
-#include <utility>
-#include <variant>
 #include <vector>
 
 #include <pybind11/numpy.h>
@@ -18,9 +15,8 @@
 #include <pybind11/stl.h>
 #include <pybind11/stl/filesystem.h>
 
-#include "bindings/python_bindings.hpp"
 #include "seqwin/array.hpp"
-#include "seqwin/build.hpp"
+#include "seqwin/graph.hpp"
 #include "seqwin/query.hpp"
 
 namespace py = pybind11;
@@ -89,49 +85,6 @@ Container bytes_to_array(const py::bytes& value, const char* name) {
 
 } // namespace
 
-GraphPython::GraphPython(Graph&& graph)
-    : storage_(std::move(graph))
-{}
-
-GraphPython::GraphPython(GraphMmap&& graph)
-    : storage_(std::move(graph))
-{}
-
-GraphView GraphPython::view() const & {
-    return std::visit(
-        [](const auto& graph) {
-            return graph.view();
-        },
-        storage_
-    );
-}
-
-void GraphPython::save(const std::filesystem::path& path) const {
-    const auto* graph = std::get_if<Graph>(&storage_);
-    if (!graph) {
-        throw std::invalid_argument("Cannot save a memory-mapped graph");
-    }
-    py::gil_scoped_release release;
-    seqwin::save_graph(*graph, path);
-}
-
-void GraphPython::validate(
-    bool full,
-    std::size_t n_cpu
-) const {
-    py::gil_scoped_release release;
-    seqwin::validate_graph(view(), full, n_cpu);
-}
-
-GraphPython GraphPython::load(
-    const std::filesystem::path& path,
-    bool full,
-    std::size_t n_cpu
-) {
-    py::gil_scoped_release release;
-    return GraphPython(seqwin::load_graph(path, full, n_cpu));
-}
-
 void bind_python_classes(py::module_& module) {
     py::class_<NodesNumpy>(module, "Nodes")
         .def("__len__", &NodesNumpy::size)
@@ -141,7 +94,7 @@ void bind_python_classes(py::module_& module) {
         .def_readonly("hashes", &NodesNumpy::hashes)
         .attr("__module__") = public_module;
 
-    py::class_<GraphPython>(module, "Graph")
+    py::class_<Graph>(module, "Graph")
         .def(py::init(
             [](const py::sequence& assembly_paths,
                std::size_t kmerlen,
@@ -151,9 +104,7 @@ void bind_python_classes(py::module_& module) {
             ) {
                 const auto paths = normalize_paths(assembly_paths);
                 py::gil_scoped_release release;
-                return GraphPython(
-                    build(paths, kmerlen, windowsize, n_cpu, low_memory)
-                );
+                return Graph::build(paths, kmerlen, windowsize, n_cpu, low_memory);
             }),
             py::arg("assembly_paths"),
             py::arg("kmerlen"),
@@ -162,7 +113,7 @@ void bind_python_classes(py::module_& module) {
             py::arg("low_memory") = false
         )
         .def_property_readonly("nodes", [](py::object self) {
-            const auto& graph = self.cast<const GraphPython&>();
+            const auto& graph = self.cast<const Graph&>();
             const auto nodes = graph.view().nodes;
             return NodesNumpy{
                 .kmers = to_numpy(nodes.kmers, self),
@@ -172,30 +123,35 @@ void bind_python_classes(py::module_& module) {
             };
         })
         .def_property_readonly("edges", [](py::object self) {
-            const auto& graph = self.cast<const GraphPython&>();
+            const auto& graph = self.cast<const Graph&>();
             return to_numpy(graph.view().edges, self);
         })
         .def_property_readonly("record_offsets", [](py::object self) {
-            const auto& graph = self.cast<const GraphPython&>();
+            const auto& graph = self.cast<const Graph&>();
             return to_numpy(graph.view().record_offsets, self);
         })
         .def_property_readonly("assembly_nodes", [](py::object self) {
-            const auto& graph = self.cast<const GraphPython&>();
+            const auto& graph = self.cast<const Graph&>();
             return to_numpy(graph.view().assembly_nodes, self);
         })
         .def_property_readonly("node_offsets", [](py::object self) {
-            const auto& graph = self.cast<const GraphPython&>();
+            const auto& graph = self.cast<const Graph&>();
             return to_numpy(graph.view().node_offsets, self);
         })
-        .def("save", &GraphPython::save, py::arg("path"))
-        .def("validate", &GraphPython::validate,
-            py::arg("full") = false,
-            py::arg("n_cpu") = 1
+        .def("save", &Graph::save,
+            py::arg("path"),
+            py::call_guard<py::gil_scoped_release>()
         )
-        .def_static("load", &GraphPython::load,
+        .def("validate", &Graph::validate,
+            py::arg("full") = false,
+            py::arg("n_cpu") = 1,
+            py::call_guard<py::gil_scoped_release>()
+        )
+        .def_static("load", &Graph::load,
             py::arg("path"),
             py::arg("full") = false,
-            py::arg("n_cpu") = 1
+            py::arg("n_cpu") = 1,
+            py::call_guard<py::gil_scoped_release>()
         )
         .attr("__module__") = public_module;
 

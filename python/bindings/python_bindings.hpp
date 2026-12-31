@@ -15,6 +15,9 @@ namespace py = pybind11;
 
 namespace seqwin::bindings {
 
+/** Python module path used by public classes. */
+inline constexpr char public_module[] = "seqwin.core";
+
 /**
  * @brief Normalize a sequence of paths using Python's `os.fspath()` protocol.
  */
@@ -87,5 +90,7 @@ void validate_numpy(
         throw std::invalid_argument(label + " must be aligned");
     }
 }
+
+void bind_python_classes(py::module_& module);
 
 } // namespace seqwin::bindings

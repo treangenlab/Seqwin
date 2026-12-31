@@ -11,8 +11,18 @@
 #include <string>
 #include <string_view>
 
-#include "seqwin/graph.hpp"
+#include "seqwin/graph_storage.hpp"
 #include "seqwin/query.hpp"
+
+namespace seqwin::internal {
+
+void validate_graph(
+    const GraphView& graph,
+    bool full = false,
+    std::size_t n_cpu = 1
+);
+
+} // namespace seqwin::internal
 
 namespace seqwin::test {
 
@@ -68,7 +78,7 @@ Array<T> array(std::initializer_list<T> values) {
 //   1   | 321       (the second record's run starts at position 8)
 //   06  | 457 | 65
 //   321 | 45
-inline Graph sample_graph() {
+inline internal::GraphHeap sample_graph() {
     return {
         .nodes = {
             .kmers = array<Kmer>({

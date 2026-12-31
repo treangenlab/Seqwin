@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "fixtures.hpp"
-#include "seqwin/graph_io.hpp"
 #include "seqwin/query.hpp"
 #include "seqwin/query_internals.hpp"
 
@@ -18,13 +17,13 @@ namespace seqwin::test {
 namespace {
 
 struct QuerySample {
-    Graph graph = sample_graph();
+    internal::GraphHeap graph = sample_graph();
     std::vector<std::string> paths = std::vector<std::string>(5);
     std::array<bool, 5> targets{true, false, true, false, true};
     QueryConfig config = query_config();
 
     QuerySample() {
-        validate_graph(graph.view(), true);
+        internal::validate_graph(graph.view(), true);
         config.n_tar_th = 2;
         config.n_neg_th = 2;
     }
@@ -209,7 +208,7 @@ TEST_CASE_METHOD(QuerySample, "Representative selection combines forward and rev
         const auto first = graph.nodes.offsets[3];
         graph.nodes.kmers[first].pos = 12;
         graph.nodes.kmers[first + 2].pos = 1;
-        REQUIRE_NOTHROW(validate_graph(graph.view(), true));
+        REQUIRE_NOTHROW(internal::validate_graph(graph.view(), true));
         const auto result = run();
         REQUIRE(result.signatures.size() == 1);
         CHECK(result.signatures.front().n_tar == 2);
@@ -222,16 +221,7 @@ TEST_CASE_METHOD(QuerySample, "Parallel queries preserve ordered results across 
     REQUIRE(serial.subgraphs == std::vector<Subgraph>{{1, 2, 3}, {4, 5}});
     REQUIRE(serial.signatures.size() == 2);
     config.n_cpu = 3;
-    QueryResults parallel;
-    SECTION("Heap-backed graph") {
-        parallel = run();
-    }
-    SECTION("Memory-mapped graph") {
-        TempDir dir;
-        save_graph(graph, dir.path(""));
-        const auto mapped = load_graph(dir.path(""));
-        parallel = query(mapped.view(), paths, targets, config);
-    }
+    const auto parallel = run();
     CHECK(std::ranges::equal(serial.nodes, parallel.nodes, {}, node_fields, node_fields));
     CHECK(std::ranges::equal(serial.edges, parallel.edges, {}, edge_fields, edge_fields));
     CHECK(parallel.subgraphs == serial.subgraphs);

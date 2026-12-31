@@ -1,9 +1,10 @@
-#include "seqwin/build.hpp"
+#include "seqwin/graph.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -11,7 +12,7 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/build_worker_graph.hpp"
-#include "seqwin/graph.hpp"
+#include "seqwin/graph_storage.hpp"
 #include "seqwin/merge_worker_graphs.hpp"
 #include "utils/logging.hpp"
 #include "utils/minimizer.hpp"
@@ -32,7 +33,7 @@ Array<Kmer> recompute_kmers(
     std::size_t windowsize,
     internal::KmerMaps kmer_maps,
     const Array<internal::WorkerGraph>& graphs,
-    const Graph& graph,
+    const internal::GraphHeap& graph,
     utils::ThreadPool& pool
 ) {
     if (kmer_maps.size() != graphs.size()) {
@@ -91,12 +92,12 @@ Array<Kmer> recompute_kmers(
  * @brief Build the assembly-to-node index and calculate `Nodes::prevalences`.
  *
  * The resulting node indices are unique and strictly ascending within each
- * assembly, with assembly ranges described by `Graph::node_offsets`.
+ * assembly, with assembly ranges described by `GraphHeap::node_offsets`.
  *
  * Requires k-mers within each node to be ordered by record index.
  */
 void build_assembly_nodes(
-    Graph& graph,
+    internal::GraphHeap& graph,
     utils::ThreadPool& pool
 ) {
     if (graph.record_offsets.empty()) {
@@ -185,7 +186,7 @@ void build_assembly_nodes(
 
 } // namespace
 
-Graph build(
+Graph Graph::build(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
@@ -247,7 +248,7 @@ Graph build(
         );
     }
 
-    Graph graph;
+    internal::GraphHeap graph;
     logger::info("{}", n_workers == 1
         ? "- Finalizing graph..."
         : "- Merging worker graphs...");
@@ -278,7 +279,7 @@ Graph build(
     logger::info("- Graph contains {:L} minimizers", graph.nodes.kmers.size());
     logger::info("- Graph contains {:L} nodes (unique minimizer hashes)", graph.nodes.size());
     logger::info("- Graph contains {:L} weighted edges", graph.edges.size());
-    return graph;
+    return Graph(std::make_unique<Storage>(std::move(graph)));
 }
 
 } // namespace seqwin

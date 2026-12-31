@@ -162,7 +162,7 @@ class Graph:
         """Cumulative offsets into `assembly_nodes` by assembly, including the final sentinel."""
         ...
     def save(self, path: str | PathLike[str]) -> None:
-        """Save the graph arrays as NPY files in an existing directory.
+        """Save a heap-backed graph as NPY files in an existing directory.
         Existing graph files are overwritten.
 
         Args:

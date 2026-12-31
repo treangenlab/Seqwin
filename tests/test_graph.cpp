@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <stdexcept>
 #include <type_traits>
@@ -7,76 +9,72 @@
 
 #include "fixtures.hpp"
 #include "seqwin/graph.hpp"
-#include "seqwin/graph_io.hpp"
+#include "seqwin/graph_storage.hpp"
+#include "utils/npy.hpp"
 
 namespace seqwin::test {
+namespace {
 
-TEST_CASE("Moving a graph transfers storage and views borrow every array", "[graph]") {
+struct GraphSample {
+    TempDir dir;
+    Graph graph = Graph::build({dir.write("sample.fa", ">sample\nAAAAAC\n")}, 5, 1);
+};
+
+} // namespace
+
+TEST_CASE_METHOD(GraphSample, "Moving a graph preserves borrowed arrays", "[graph]") {
     STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<Graph>);
     STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<Graph>);
-    auto source = sample_graph();
-    const auto* kmers = source.nodes.kmers.data();
-    const auto* edges = source.edges.data();
-    Graph moved(std::move(source));
-    REQUIRE(moved.nodes.kmers.data() == kmers);
-    Graph owner;
-    owner = std::move(moved);
-    REQUIRE(owner.edges.data() == edges);
-    REQUIRE(owner.nodes.kmers.data() == kmers);
+    for (bool mapped : {false, true}) {
+        CAPTURE(mapped);
+        if (mapped) {
+            graph.save(dir.path(""));
+            graph = Graph::load(dir.path(""));
+        }
+        const auto borrowed = graph.view();
+        Graph moved(std::move(graph));
+        CHECK(moved.view().nodes.kmers.data() == borrowed.nodes.kmers.data());
+        CHECK(graph.view().nodes.offsets.empty());
+        CHECK_THROWS_AS(graph.validate(), std::invalid_argument);
+        CHECK_THROWS_AS(graph.save(dir.path("")), std::invalid_argument);
+        graph = std::move(moved);
 
-    const auto view = owner.view();
-    CHECK(view.nodes.kmers.data() == owner.nodes.kmers.data());
-    CHECK(view.nodes.offsets.data() == owner.nodes.offsets.data());
-    CHECK(view.nodes.prevalences.data() == owner.nodes.prevalences.data());
-    CHECK(view.nodes.hashes.data() == owner.nodes.hashes.data());
-    CHECK(view.edges.data() == owner.edges.data());
-    CHECK(view.record_offsets.data() == owner.record_offsets.data());
-    CHECK(view.assembly_nodes.data() == owner.assembly_nodes.data());
-    CHECK(view.node_offsets.data() == owner.node_offsets.data());
-    CHECK_NOTHROW(validate_graph(view, true, 3));
+        const auto view = graph.view();
+        CHECK(view.nodes.kmers.data() == borrowed.nodes.kmers.data());
+        CHECK(view.nodes.offsets.data() == borrowed.nodes.offsets.data());
+        CHECK(view.nodes.prevalences.data() == borrowed.nodes.prevalences.data());
+        CHECK(view.nodes.hashes.data() == borrowed.nodes.hashes.data());
+        CHECK(view.edges.data() == borrowed.edges.data());
+        CHECK(view.record_offsets.data() == borrowed.record_offsets.data());
+        CHECK(view.assembly_nodes.data() == borrowed.assembly_nodes.data());
+        CHECK(view.node_offsets.data() == borrowed.node_offsets.data());
+        CHECK_NOTHROW(internal::validate_graph(borrowed, true, 3));
+    }
 }
 
-TEST_CASE("Moving a mapped graph preserves borrowed arrays", "[graph]") {
-    STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<GraphMmap>);
-    STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<GraphMmap>);
-    STATIC_REQUIRE_FALSE(std::is_invocable_v<
-        decltype(save_graph), const GraphMmap&, const std::filesystem::path&
-    >);
-    TempDir dir;
-    save_graph(sample_graph(), dir.path(""));
-    auto source = load_graph(dir.path(""));
-    const auto view = source.view();
-    GraphMmap moved(std::move(source));
-    source = std::move(moved);
-    CHECK(source.view().nodes.kmers.data() == view.nodes.kmers.data());
-    CHECK(source.view().edges.data() == view.edges.data());
-    CHECK_NOTHROW(validate_graph(view, true));
-}
-
-TEST_CASE("Graph I/O rejects invalid directories, arrays and graph contents", "[graph]") {
-    TempDir dir;
-    auto graph = sample_graph();
-    CHECK_THROWS_AS(save_graph(graph, dir.path("missing")), std::invalid_argument);
-    save_graph(graph, dir.path(""));
+TEST_CASE_METHOD(GraphSample, "Graph I/O rejects invalid directories, arrays and graph contents", "[graph]") {
+    CHECK_THROWS_AS(graph.save(dir.path("missing")), std::invalid_argument);
+    graph.save(dir.path(""));
     SECTION("Malformed header") {
         dir.write("edges.npy", "invalid header");
-        CHECK_THROWS_AS(load_graph(dir.path("")), std::invalid_argument);
+        CHECK_THROWS_AS(Graph::load(dir.path("")), std::invalid_argument);
     }
     SECTION("Truncated payload") {
         const auto path = dir.path("node_offsets.npy");
         std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1);
-        CHECK_THROWS_AS(load_graph(dir.path("")), std::invalid_argument);
+        CHECK_THROWS_AS(Graph::load(dir.path("")), std::invalid_argument);
     }
     SECTION("Full validation rejects duplicate hashes") {
-        graph.nodes.hashes[1] = graph.nodes.hashes[0];
-        save_graph(graph, dir.path(""));
-        CHECK_NOTHROW(load_graph(dir.path("")));
-        CHECK_THROWS_AS(load_graph(dir.path(""), true, 2), std::invalid_argument);
+        const auto hashes = graph.view().nodes.hashes;
+        REQUIRE(hashes.size() == 2);
+        npy::write<std::uint64_t>(dir.path("hashes.npy"), std::array{hashes[0], hashes[0]});
+        CHECK_NOTHROW(Graph::load(dir.path("")));
+        CHECK_THROWS_AS(Graph::load(dir.path(""), true, 2), std::invalid_argument);
     }
 }
 
 TEST_CASE("Empty graphs retain offset sentinels even without assemblies", "[graph]") {
-    Graph graph;
+    internal::GraphHeap graph;
     graph.nodes.offsets = array<std::size_t>({0});
     SECTION("No assemblies") {
         graph.record_offsets = array<std::uint32_t>({0});
@@ -86,8 +84,8 @@ TEST_CASE("Empty graphs retain offset sentinels even without assemblies", "[grap
         graph.record_offsets = array<std::uint32_t>({0, 0, 2});
         graph.node_offsets = array<std::size_t>({0, 0, 0});
     }
-    CHECK_NOTHROW(validate_graph(graph.view()));
-    CHECK_NOTHROW(validate_graph(graph.view(), true));
+    CHECK_NOTHROW(internal::validate_graph(graph.view()));
+    CHECK_NOTHROW(internal::validate_graph(graph.view(), true));
 }
 
 TEST_CASE("Basic validation rejects inconsistent lengths and sentinels", "[graph]") {
@@ -101,8 +99,8 @@ TEST_CASE("Basic validation rejects inconsistent lengths and sentinels", "[graph
     SECTION("Nonzero membership start") { graph.node_offsets.front() = 1; }
     SECTION("Wrong occurrence total") { --graph.nodes.offsets.back(); }
     SECTION("Wrong membership total") { ++graph.node_offsets.back(); }
-    CHECK_THROWS_AS(validate_graph(graph.view()), std::invalid_argument);
-    CHECK_THROWS_AS(validate_graph(graph.view(), true), std::invalid_argument);
+    CHECK_THROWS_AS(internal::validate_graph(graph.view()), std::invalid_argument);
+    CHECK_THROWS_AS(internal::validate_graph(graph.view(), true), std::invalid_argument);
 }
 
 TEST_CASE("Full validation checks ordering, bounds and cross-array consistency", "[graph]") {
@@ -126,8 +124,8 @@ TEST_CASE("Full validation checks ordering, bounds and cross-array consistency",
     SECTION("Weight exceeds prevalence") { ++graph.edges[0].weight; }
     SECTION("Increasing weight") { std::swap(graph.edges[0], graph.edges[1]); }
     SECTION("Tied edges out of order") { std::swap(graph.edges[1], graph.edges[2]); }
-    CHECK_NOTHROW(validate_graph(graph.view()));
-    CHECK_THROWS_AS(validate_graph(graph.view(), true, 3), std::invalid_argument);
+    CHECK_NOTHROW(internal::validate_graph(graph.view()));
+    CHECK_THROWS_AS(internal::validate_graph(graph.view(), true, 3), std::invalid_argument);
 }
 
 } // namespace seqwin::test

@@ -14,7 +14,6 @@
 #include <pybind11/stl.h>
 #include <pybind11/stl/filesystem.h>
 
-#include "bindings/python_classes.hpp"
 #include "seqwin/graph.hpp"
 #include "seqwin/query.hpp"
 #include "utils/fasta_reader.hpp"
@@ -135,7 +134,7 @@ PYBIND11_MODULE(_native, m) {
     m.attr("read_fasta").attr("__module__") = public_module;
 
     m.def("_query_native",
-        [](const GraphPython& graph,
+        [](const seqwin::Graph& graph,
            py::object assembly_paths,
            NumpyArray<bool> is_targets,
            std::size_t kmerlen,

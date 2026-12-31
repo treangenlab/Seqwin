@@ -7,8 +7,7 @@
 #include <vector>
 
 #include "fixtures.hpp"
-#include "seqwin/build.hpp"
-#include "seqwin/graph_io.hpp"
+#include "seqwin/graph.hpp"
 #include "seqwin/query.hpp"
 
 namespace seqwin::test {
@@ -33,12 +32,12 @@ TEST_CASE("A shared target record survives construction, validation and query", 
     auto config = query_config();
     config.n_tar_th = 2;
     config.n_cpu = 2;
-    const auto graph = build(paths, config.kmerlen, config.windowsize, config.n_cpu);
-    REQUIRE_NOTHROW(validate_graph(graph.view(), true));
-    CHECK(graph.nodes.size() == 5);
+    const auto graph = Graph::build(paths, config.kmerlen, config.windowsize, config.n_cpu);
+    REQUIRE_NOTHROW(graph.validate(true));
+    CHECK(graph.view().nodes.size() == 5);
 
-    save_graph(graph, dir.path(""));
-    const auto mapped = load_graph(dir.path(""), true, config.n_cpu);
+    graph.save(dir.path(""));
+    const auto mapped = Graph::load(dir.path(""), true, config.n_cpu);
     const auto result = query(mapped.view(), paths, targets, config);
     REQUIRE(result.subgraphs.size() == 1);
     CHECK(result.subgraphs.front().size() == 4);
@@ -62,7 +61,7 @@ TEST_CASE("FASTA and CSV describe the returned signature and its source interval
     auto config = query_config();
     config.fasta_path = dir.path("signatures.fa");
     config.csv_path = dir.path("metadata.csv");
-    const auto graph = build(paths, config.kmerlen, config.windowsize);
+    const auto graph = Graph::build(paths, config.kmerlen, config.windowsize);
     const auto result = query(graph.view(), paths, targets, config);
     REQUIRE(result.signatures.size() == 1);
     const auto& sig = result.signatures.front();
@@ -95,7 +94,7 @@ TEST_CASE("Signature FASTA wraps at 80 bases and CSV escapes quoted record IDs",
     config.kmerlen = 80;
     config.fasta_path = dir.path("wrapped.fa");
     config.csv_path = dir.path("quoted.csv");
-    const auto graph = build(paths, config.kmerlen, config.windowsize);
+    const auto graph = Graph::build(paths, config.kmerlen, config.windowsize);
     const auto result = query(graph.view(), paths, targets, config);
     REQUIRE(result.signatures.size() == 1);
     const auto& signature = result.signatures.front();
