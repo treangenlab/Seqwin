@@ -22,7 +22,7 @@ public:
     GraphMmap& operator=(GraphMmap&&) noexcept;
 
     /**
-     * @brief Return a read-only, non-owning view of the memory mapped graph.
+     * @brief Return a read-only, non-owning view of the memory-mapped graph.
      *
      * No arrays are copied. The underlying storage must remain valid and
      * unchanged for the lifetime of the view.
@@ -51,7 +51,7 @@ void save_graph(
  * @brief Load a graph from a directory of NPY files using read-only memory mapping.
  * The mapped files must remain unchanged while the graph is in use.
  *
- * Optionally runs full graph validation.
+ * Runs basic graph validation by default and optionally runs full validation.
  */
 GraphMmap load_graph(
     const std::filesystem::path& path,

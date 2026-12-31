@@ -106,66 +106,13 @@ def test_native_log_error_includes_filename(tmp_path):
 
 
 def _check_view(view, repeated, dtype):
+    assert type(view) is np.ndarray
     assert view.ndim == 1 and view.dtype == dtype
     assert not view.flags.owndata and not view.flags.writeable
-    assert np.shares_memory(view, repeated)
+    if view.size:
+        assert np.shares_memory(view, repeated)
     with pytest.raises(ValueError):
         view.setflags(write=True)
-
-
-@pytest.mark.parametrize('name', GRAPH_DTYPES)
-def test_native_graph_view_keeps_owner_alive(assembly_files, name):
-    graph = _build(assembly_files)
-    owner = weakref.ref(graph)
-    view = _arrays(graph)[name]
-    _check_view(view, _arrays(graph)[name], GRAPH_DTYPES[name])
-    expected = view.copy()
-
-    del graph
-    gc.collect()
-    assert owner() is not None
-    np.testing.assert_array_equal(view, expected)
-    del view
-    gc.collect()
-    assert owner() is None
-
-
-def test_numpy_graph_retains_inputs_and_backing_storage(assembly_files):
-    expected = _arrays(_build(assembly_files))
-    inputs = {name: array.copy().view() for name, array in expected.items()}
-    refs = {name: weakref.ref(array) for name, array in inputs.items()}
-    graph = Graph._from_numpy(**inputs)
-    del inputs
-    gc.collect()
-    assert all(ref() is not None for ref in refs.values())
-
-    views = _arrays(graph)
-    for name, ref in refs.items():
-        assert np.shares_memory(views[name], ref())
-        assert np.shares_memory(views[name], ref().base)
-    del graph
-    gc.collect()
-    for name in expected:
-        np.testing.assert_array_equal(views[name], expected[name], strict=True)
-    del views
-    gc.collect()
-    assert all(ref() is None for ref in refs.values())
-
-
-@pytest.mark.parametrize(('invalid', 'error'), [
-    pytest.param(lambda a: a.astype(np.uint32), TypeError, id='dtype'),
-    pytest.param(lambda a: a.reshape(1, -1), ValueError, id='dimension'),
-    pytest.param(lambda a: a.repeat(2)[::2], TypeError, id='strided'),
-    pytest.param(
-        lambda a: np.frombuffer(b'\0' + a.tobytes(), a.dtype, offset=1),
-        ValueError, id='misaligned',
-    ),
-])
-def test_rejects_unsafe_numpy_inputs(assembly_files, invalid, error):
-    arrays = _arrays(_build(assembly_files))
-    arrays['hashes'] = invalid(arrays['hashes'])
-    with pytest.raises(error):
-        Graph._from_numpy(**arrays)
 
 
 @pytest.mark.parametrize('empty', [False, True])
@@ -173,37 +120,50 @@ def test_graph_round_trip(assembly_files, tmp_path, empty):
     graph = _build([] if empty else assembly_files)
     graph.save(tmp_path)
     assert {p.name for p in tmp_path.iterdir()} == {f'{name}.npy' for name in GRAPH_DTYPES}
-    mapped = Graph.load(str(tmp_path))
+    mapped = Graph.load(str(tmp_path), full=True, n_cpu=2)
     assert len(mapped.nodes) == len(graph.nodes)
+
+    original = _arrays(graph)
     loaded = _arrays(mapped)
-    repeated = _arrays(mapped)
-    del mapped
-    for name, original in _arrays(graph).items():
-        array = loaded[name]
-        assert isinstance(array, np.memmap) and array.mode == 'r'
-        assert not array.flags.writeable
-        if array.size:
-            assert np.shares_memory(array, repeated[name])
-        np.testing.assert_array_equal(array, original, strict=True)
+    original_again = _arrays(graph)
+    loaded_again = _arrays(mapped)
+    for name, dtype in GRAPH_DTYPES.items():
+        _check_view(original[name], original_again[name], dtype)
+        _check_view(loaded[name], loaded_again[name], dtype)
+        assert original[name].base is graph
+        assert loaded[name].base is mapped
+    del original_again, loaded_again
+
+    owners = weakref.ref(graph), weakref.ref(mapped)
+    del graph, mapped
+    gc.collect()
+    assert all(owner() is not None for owner in owners)
+    for name in GRAPH_DTYPES:
+        np.testing.assert_array_equal(loaded[name], original[name], strict=True)
+    del loaded, original
+    gc.collect()
+    assert all(owner() is None for owner in owners)
 
 
 def test_load_rejects_wrong_dtype(assembly_files, tmp_path):
     graph = _build(assembly_files)
     graph.save(tmp_path)
-    np.save(tmp_path / 'hashes.npy', graph.nodes.hashes.astype(np.uint32))
+    hashes = tmp_path / 'hashes.npy'
+    hashes.write_bytes(hashes.read_bytes().replace(b"'<u8'", b"'<i8'", 1))
     with pytest.raises(ValueError, match='dtype'):
         Graph.load(tmp_path)
 
 
-@pytest.mark.parametrize('mapped', [False, True])
-def test_query_numpy_graph(assembly_files, tmp_path, mapped):
+def test_query_mapped_graph(assembly_files, tmp_path):
     graph = _build(assembly_files)
-    if mapped:
-        graph.save(tmp_path)
-        backed = Graph.load(tmp_path)
-    else:
-        backed = Graph._from_numpy(**{k: v.copy() for k, v in _arrays(graph).items()})
-    _assert_results(_query(backed, assembly_files), _query(graph, assembly_files))
+    graph.save(str(tmp_path))
+    mapped = Graph.load(tmp_path)
+    _assert_results(_query(mapped, assembly_files), _query(graph, assembly_files))
+
+    output = tmp_path / 'output'
+    output.mkdir()
+    with pytest.raises(ValueError, match='memory-mapped'):
+        mapped.save(output)
 
 
 @pytest.mark.parametrize(('name', 'dtype'), [('nodes', NODE), ('edges', EDGE)])

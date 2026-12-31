@@ -4,6 +4,7 @@ Type declarations for the Seqwin C++ extension
 
 import logging
 from collections.abc import Sequence
+from os import PathLike
 from pathlib import Path
 
 import numpy as np
@@ -160,12 +161,12 @@ class Graph:
     def node_offsets(self) -> NDArray[np.uintp]:
         """Cumulative offsets into `assembly_nodes` by assembly, including the final sentinel."""
         ...
-    def save(self, path: str | Path) -> None:
-        """Save a native graph as a directory of NumPy arrays (`.npy` files).
-        Existing files are overwritten.
+    def save(self, path: str | PathLike[str]) -> None:
+        """Save the graph arrays as NPY files in an existing directory.
+        Existing graph files are overwritten.
 
         Args:
-            path (str | Path): Existing directory for the graph files.
+            path (str | PathLike[str]): Existing directory for the graph files.
         """
         ...
     def validate(self, full: bool = False, n_cpu: int = 1) -> None:
@@ -183,38 +184,19 @@ class Graph:
         """
         ...
     @staticmethod
-    def _from_numpy(
-        *,
-        kmers: NDArray[np.void],
-        offsets: NDArray[np.uintp],
-        prevalences: NDArray[np.uint32],
-        hashes: NDArray[np.uint64],
-        edges: NDArray[np.void],
-        record_offsets: NDArray[np.uint32],
-        assembly_nodes: NDArray[np.uintp],
-        node_offsets: NDArray[np.uintp],
-        full: bool = False,
-        n_cpu: int = 1,
-    ) -> Graph:
-        """Initialize a graph backed by NumPy arrays without copying.
+    def load(path: str | PathLike[str], full: bool = False, n_cpu: int = 1) -> Graph:
+        """Load a graph from a directory of NPY files using read-only memory mapping.
+        The mapped files must remain unchanged while the graph is in use.
 
-        Input arrays may be writable, but they are treated as read-only.
-        Callers must not modify their contents while the graph is in use.
-
-        See `validate()` for the validation options.
-        """
-        ...
-    @staticmethod
-    def load(path: str | Path, full: bool = False, n_cpu: int = 1) -> Graph:
-        """Load a graph from NumPy files using read-only memory mapping.
+        Runs basic graph validation by default and optionally runs full validation.
 
         Args:
-            path (str | Path): Directory containing the graph's NumPy arrays (`.npy` files).
+            path (str | PathLike[str]): Directory containing the graph's NPY files.
             full (bool, optional): Scan graph contents in addition to the basic checks. [False]
             n_cpu (int, optional): Number of worker threads to use. [1]
 
         Returns:
-            Graph: A graph backed by read-only NumPy memory maps.
+            Graph: A memory-mapped graph whose arrays are read-only, zero-copy NumPy views.
         """
         ...
 
