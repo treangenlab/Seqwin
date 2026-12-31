@@ -53,6 +53,7 @@ add_library(seqwin_core STATIC
     src/seqwin/build_worker_graph.cpp
     src/seqwin/merge_worker_graphs.cpp
     src/seqwin/validate_graph.cpp
+    src/seqwin/graph_io.cpp
     src/seqwin/extract.cpp
     src/seqwin/query_internals.cpp
     src/seqwin/query.cpp
@@ -73,7 +74,6 @@ if(SEQWIN_BUILD_PYTHON)
     find_package(pybind11 CONFIG REQUIRED)
 
     pybind11_add_module(_native
-        python/bindings/python_graph.cpp
         python/bindings/python_classes.cpp
         python/bindings/python_bindings.cpp
     )

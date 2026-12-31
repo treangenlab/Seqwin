@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "fixtures.hpp"
+#include "seqwin/graph_io.hpp"
 #include "seqwin/query.hpp"
 #include "seqwin/query_internals.hpp"
 
@@ -221,7 +222,16 @@ TEST_CASE_METHOD(QuerySample, "Parallel queries preserve ordered results across 
     REQUIRE(serial.subgraphs == std::vector<Subgraph>{{1, 2, 3}, {4, 5}});
     REQUIRE(serial.signatures.size() == 2);
     config.n_cpu = 3;
-    const auto parallel = run();
+    QueryResults parallel;
+    SECTION("Heap-backed graph") {
+        parallel = run();
+    }
+    SECTION("Memory-mapped graph") {
+        TempDir dir;
+        save_graph(graph, dir.path(""));
+        const auto mapped = load_graph(dir.path(""));
+        parallel = query(mapped.view(), paths, targets, config);
+    }
     CHECK(std::ranges::equal(serial.nodes, parallel.nodes, {}, node_fields, node_fields));
     CHECK(std::ranges::equal(serial.edges, parallel.edges, {}, edge_fields, edge_fields));
     CHECK(parallel.subgraphs == serial.subgraphs);

@@ -13,12 +13,13 @@
 
 #include "fixtures.hpp"
 #include "seqwin/build.hpp"
+#include "seqwin/graph_io.hpp"
 #include "seqwin/build_worker_graph.hpp"
 
 namespace seqwin::test {
 namespace {
 
-void check_graph(const Graph& actual, const Graph& expected) {
+void check_graph(const auto& actual, const Graph& expected) {
     CHECK(std::ranges::equal(actual.nodes.hashes, expected.nodes.hashes));
     CHECK(std::ranges::equal(actual.nodes.offsets, expected.nodes.offsets));
     CHECK(std::ranges::equal(actual.nodes.prevalences, expected.nodes.prevalences));
@@ -89,6 +90,9 @@ TEST_CASE("Build respects short records and rightmost ties at the window boundar
     const auto empty = build({short_path}, 5, 3);
     CHECK_NOTHROW(validate_graph(empty.view(), true));
     CHECK(empty.nodes.size() == 0);
+    save_graph(empty, dir.path(""));
+    const auto mapped = load_graph(dir.path(""), true);
+    check_graph(mapped.view(), empty);
     CHECK(std::ranges::equal(empty.record_offsets, std::array{0, 2}));
 
     const auto path = dir.write("ties.fa", ">one-window\nAAAAAAA\n>two-windows\nAAAAAAAA\n");
@@ -214,6 +218,9 @@ TEST_CASE("Uneven worker partitions and low-memory replay preserve the entire gr
     const auto baseline = build(paths, 5, 2, 1, false);
     REQUIRE_NOTHROW(validate_graph(baseline.view(), true));
     REQUIRE_FALSE(baseline.edges.empty());
+    save_graph(baseline, dir.path(""));
+    const auto mapped = load_graph(dir.path(""), true, 3);
+    check_graph(mapped.view(), baseline);
     check_graph(build(paths, 5, 2, 3, false), baseline);
     check_graph(build(paths, 5, 2, 1, true), baseline);
     check_graph(build(paths, 5, 2, 3, true), baseline);

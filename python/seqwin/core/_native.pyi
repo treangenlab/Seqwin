@@ -4,7 +4,7 @@ Type declarations for the Seqwin C++ extension
 
 import logging
 from collections.abc import Sequence
-from pathlib import Path
+from os import PathLike
 
 import numpy as np
 from numpy.typing import NDArray
@@ -17,7 +17,7 @@ class AssemblyPaths:
 
     Paths are normalized using `os.fspath()` and stored as C++ strings, avoiding repeated conversions.
     """
-    def __init__(self, assembly_paths: Sequence[str | Path]) -> None:
+    def __init__(self, assembly_paths: Sequence[str | PathLike[str]]) -> None:
         """Normalize and store assembly paths for native C++ calls."""
         ...
     def __len__(self) -> int:
@@ -65,6 +65,7 @@ class Graph:
 
     Example usage:
     ```python
+    >>> from pathlib import Path
     >>> from seqwin.core import Graph
     >>> graph = Graph(
     ...     assembly_paths = ['asm1.fasta', 'asm2.fasta'],
@@ -120,7 +121,7 @@ class Graph:
     """
     def __init__(
         self,
-        assembly_paths: Sequence[str | Path],
+        assembly_paths: Sequence[str | PathLike[str]],
         kmerlen: int,
         windowsize: int,
         n_cpu: int = 4,
@@ -129,7 +130,7 @@ class Graph:
         """Build a minimizer graph.
 
         Args:
-            assembly_paths (Sequence[str | Path]): Paths to input assemblies in FASTA format (plain or gzipped).
+            assembly_paths (Sequence[str | PathLike[str]]): Paths to input assemblies in FASTA format (plain or gzipped).
             kmerlen (int): K-mer length for minimizer sketch.
             windowsize (int): Window size for minimizer sketch.
             n_cpu (int, optional): Number of worker threads to use. [4]
@@ -160,12 +161,12 @@ class Graph:
     def node_offsets(self) -> NDArray[np.uintp]:
         """Cumulative offsets into `assembly_nodes` by assembly, including the final sentinel."""
         ...
-    def save(self, path: str | Path) -> None:
-        """Save a native graph as a directory of NumPy arrays (`.npy` files).
-        Existing files are overwritten.
+    def save(self, path: str | PathLike[str]) -> None:
+        """Save the graph arrays as NPY files in an existing directory.
+        Existing graph files are overwritten.
 
         Args:
-            path (str | Path): Existing directory for the graph files.
+            path (str | PathLike[str]): Existing directory for the graph files.
         """
         ...
     def validate(self, full: bool = False, n_cpu: int = 1) -> None:
@@ -183,38 +184,19 @@ class Graph:
         """
         ...
     @staticmethod
-    def _from_numpy(
-        *,
-        kmers: NDArray[np.void],
-        offsets: NDArray[np.uintp],
-        prevalences: NDArray[np.uint32],
-        hashes: NDArray[np.uint64],
-        edges: NDArray[np.void],
-        record_offsets: NDArray[np.uint32],
-        assembly_nodes: NDArray[np.uintp],
-        node_offsets: NDArray[np.uintp],
-        full: bool = False,
-        n_cpu: int = 1,
-    ) -> Graph:
-        """Initialize a graph backed by NumPy arrays without copying.
+    def load(path: str | PathLike[str], full: bool = False, n_cpu: int = 1) -> Graph:
+        """Load a graph from a directory of NPY files using read-only memory mapping.
+        The mapped files must remain unchanged while the graph is in use.
 
-        Input arrays may be writable, but they are treated as read-only.
-        Callers must not modify their contents while the graph is in use.
-
-        See `validate()` for the validation options.
-        """
-        ...
-    @staticmethod
-    def load(path: str | Path, full: bool = False, n_cpu: int = 1) -> Graph:
-        """Load a graph from NumPy files using read-only memory mapping.
+        Runs basic graph validation by default and optionally runs full validation.
 
         Args:
-            path (str | Path): Directory containing the graph's NumPy arrays (`.npy` files).
+            path (str | PathLike[str]): Directory containing the graph's NPY files.
             full (bool, optional): Scan graph contents in addition to the basic checks. [False]
             n_cpu (int, optional): Number of worker threads to use. [1]
 
         Returns:
-            Graph: A graph backed by read-only NumPy memory maps.
+            Graph: A memory-mapped graph whose arrays are read-only, zero-copy NumPy views.
         """
         ...
 
@@ -322,7 +304,7 @@ class Signature:
         ...
 
 def _config_logger(
-    file: str | Path | None = None,
+    file: str | PathLike[str] | None = None,
     level: int = logging.INFO
 ) -> None:
     ...
@@ -330,13 +312,13 @@ def _config_logger(
 def _log(level: int, message: str) -> None:
     ...
 
-def read_fasta(path: str | Path) -> list[FastaRecord]:
+def read_fasta(path: str | PathLike[str]) -> list[FastaRecord]:
     """Read records from a plain-text or gzip-compressed FASTA file."""
     ...
 
 def _query_native(
     graph: Graph,
-    assembly_paths: Sequence[str | Path] | AssemblyPaths,
+    assembly_paths: Sequence[str | PathLike[str]] | AssemblyPaths,
     is_targets: NDArray[np.bool_],
     kmerlen: int,
     windowsize: int,

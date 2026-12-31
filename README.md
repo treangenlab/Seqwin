@@ -7,7 +7,7 @@
 
 **Seqwin** is a lightning‑fast, memory‑efficient toolkit for discovering **signature sequences** (genomic markers) that balance **high sensitivity** with **high specificity**. It builds a minimizer‑based pan‑genome graph across target and neighboring non‑target genomes and extracts signature sequences using a novel graph algorithm. Signatures can be used for downstream assay design such as qPCR, ddPCR, amplicon sequencing, and hybrid capture probes.
 
-Seqwin computes minimizers using [ntHash](https://github.com/BirolLab/ntHash) (licensed under the MIT License). Seqwin uses hash maps from [ankerl::unordered_dense](https://github.com/martinus/unordered_dense) (licensed under the MIT License).
+Seqwin computes minimizers using [ntHash](https://github.com/BirolLab/ntHash) (licensed under the MIT License). Seqwin uses hash maps from [ankerl::unordered_dense](https://github.com/martinus/unordered_dense) (licensed under the MIT License). Seqwin memory-maps graph files using [mio](https://github.com/vimpunk/mio) (licensed under the MIT License).
 
 ---
 

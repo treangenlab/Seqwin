@@ -1,11 +1,13 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 #include "fixtures.hpp"
 #include "seqwin/graph.hpp"
+#include "seqwin/graph_io.hpp"
 
 namespace seqwin::test {
 
@@ -32,6 +34,45 @@ TEST_CASE("Moving a graph transfers storage and views borrow every array", "[gra
     CHECK(view.assembly_nodes.data() == owner.assembly_nodes.data());
     CHECK(view.node_offsets.data() == owner.node_offsets.data());
     CHECK_NOTHROW(validate_graph(view, true, 3));
+}
+
+TEST_CASE("Moving a mapped graph preserves borrowed arrays", "[graph]") {
+    STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<GraphMmap>);
+    STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<GraphMmap>);
+    STATIC_REQUIRE_FALSE(std::is_invocable_v<
+        decltype(save_graph), const GraphMmap&, const std::filesystem::path&
+    >);
+    TempDir dir;
+    save_graph(sample_graph(), dir.path(""));
+    auto source = load_graph(dir.path(""));
+    const auto view = source.view();
+    GraphMmap moved(std::move(source));
+    source = std::move(moved);
+    CHECK(source.view().nodes.kmers.data() == view.nodes.kmers.data());
+    CHECK(source.view().edges.data() == view.edges.data());
+    CHECK_NOTHROW(validate_graph(view, true));
+}
+
+TEST_CASE("Graph I/O rejects invalid directories, arrays and graph contents", "[graph]") {
+    TempDir dir;
+    auto graph = sample_graph();
+    CHECK_THROWS_AS(save_graph(graph, dir.path("missing")), std::invalid_argument);
+    save_graph(graph, dir.path(""));
+    SECTION("Malformed header") {
+        dir.write("edges.npy", "invalid header");
+        CHECK_THROWS_AS(load_graph(dir.path("")), std::invalid_argument);
+    }
+    SECTION("Truncated payload") {
+        const auto path = dir.path("node_offsets.npy");
+        std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1);
+        CHECK_THROWS_AS(load_graph(dir.path("")), std::invalid_argument);
+    }
+    SECTION("Full validation rejects duplicate hashes") {
+        graph.nodes.hashes[1] = graph.nodes.hashes[0];
+        save_graph(graph, dir.path(""));
+        CHECK_NOTHROW(load_graph(dir.path("")));
+        CHECK_THROWS_AS(load_graph(dir.path(""), true, 2), std::invalid_argument);
+    }
 }
 
 TEST_CASE("Empty graphs retain offset sentinels even without assemblies", "[graph]") {

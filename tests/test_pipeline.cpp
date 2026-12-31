@@ -8,6 +8,7 @@
 
 #include "fixtures.hpp"
 #include "seqwin/build.hpp"
+#include "seqwin/graph_io.hpp"
 #include "seqwin/query.hpp"
 
 namespace seqwin::test {
@@ -36,7 +37,9 @@ TEST_CASE("A shared target record survives construction, validation and query", 
     REQUIRE_NOTHROW(validate_graph(graph.view(), true));
     CHECK(graph.nodes.size() == 5);
 
-    const auto result = query(graph.view(), paths, targets, config);
+    save_graph(graph, dir.path(""));
+    const auto mapped = load_graph(dir.path(""), true, config.n_cpu);
+    const auto result = query(mapped.view(), paths, targets, config);
     REQUIRE(result.subgraphs.size() == 1);
     CHECK(result.subgraphs.front().size() == 4);
     REQUIRE(result.signatures.size() == 1);
