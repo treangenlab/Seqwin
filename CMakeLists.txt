@@ -74,7 +74,6 @@ if(SEQWIN_BUILD_PYTHON)
     find_package(pybind11 CONFIG REQUIRED)
 
     pybind11_add_module(_native
-        python/bindings/python_graph.cpp
         python/bindings/python_classes.cpp
         python/bindings/python_bindings.cpp
     )

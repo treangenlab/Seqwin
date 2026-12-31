@@ -2,20 +2,25 @@
 
 #include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
-#include <limits>
+#include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <pybind11/stl/filesystem.h>
 
 #include "bindings/python_bindings.hpp"
 #include "seqwin/array.hpp"
+#include "seqwin/build.hpp"
 #include "seqwin/query.hpp"
 
 namespace py = pybind11;
@@ -23,35 +28,33 @@ namespace py = pybind11;
 namespace seqwin::bindings {
 namespace {
 
-// Define an explicit, versioned binary format
 constexpr int pickle_version = 1;
 
-static_assert(sizeof(std::size_t) == 8, "Seqwin requires a 64-bit platform");
 static_assert(std::is_trivially_copyable_v<seqwin::RetainedNode>);
 static_assert(std::is_standard_layout_v<seqwin::RetainedNode>);
 static_assert(sizeof(seqwin::RetainedNode) == 16);
 static_assert(offsetof(seqwin::RetainedNode, idx) == 0);
 static_assert(offsetof(seqwin::RetainedNode, n_tar) == 8);
 static_assert(offsetof(seqwin::RetainedNode, n_neg) == 12);
-static_assert(std::is_trivially_copyable_v<seqwin::Edge>);
-static_assert(std::is_standard_layout_v<seqwin::Edge>);
-static_assert(sizeof(seqwin::Edge) == 24);
-static_assert(offsetof(seqwin::Edge, first) == 0);
-static_assert(offsetof(seqwin::Edge, second) == 8);
-static_assert(offsetof(seqwin::Edge, weight) == 16);
-static_assert(sizeof(double) == 8);
-static_assert(std::numeric_limits<double>::is_iec559);
+static_assert(
+    std::endian::native == std::endian::little,
+    "Seqwin pickle format requires a little-endian platform"
+);
 
-void check_pickle_endianness() {
-    if constexpr (std::endian::native != std::endian::little) {
-        throw std::runtime_error("Seqwin pickle format requires a little-endian platform");
+struct NodesNumpy {
+    py::array kmers;
+    py::array offsets;
+    py::array prevalences;
+    py::array hashes;
+
+    std::size_t size() const noexcept {
+        return hashes.size();
     }
-}
+};
 
 template <typename T>
 py::bytes array_to_bytes(ArrayView<T> array) {
     static_assert(std::is_trivially_copyable_v<T>);
-    check_pickle_endianness();
     if (array.empty()) {
         return py::bytes();
     }
@@ -66,7 +69,6 @@ template <typename Container>
 Container bytes_to_array(const py::bytes& value, const char* name) {
     using T = typename Container::value_type;
     static_assert(std::is_trivially_copyable_v<T>);
-    check_pickle_endianness();
     char* bytes = nullptr;
     py::ssize_t size = 0;
     if (PyBytes_AsStringAndSize(value.ptr(), &bytes, &size) != 0) {
@@ -87,8 +89,115 @@ Container bytes_to_array(const py::bytes& value, const char* name) {
 
 } // namespace
 
+GraphPython::GraphPython(Graph&& graph)
+    : storage_(std::move(graph))
+{}
+
+GraphPython::GraphPython(GraphMmap&& graph)
+    : storage_(std::move(graph))
+{}
+
+GraphView GraphPython::view() const & {
+    return std::visit(
+        [](const auto& graph) {
+            return graph.view();
+        },
+        storage_
+    );
+}
+
+void GraphPython::save(const std::filesystem::path& path) const {
+    const auto* graph = std::get_if<Graph>(&storage_);
+    if (!graph) {
+        throw std::invalid_argument("Cannot save a memory-mapped graph");
+    }
+    py::gil_scoped_release release;
+    seqwin::save_graph(*graph, path);
+}
+
+void GraphPython::validate(
+    bool full,
+    std::size_t n_cpu
+) const {
+    py::gil_scoped_release release;
+    seqwin::validate_graph(view(), full, n_cpu);
+}
+
+GraphPython GraphPython::load(
+    const std::filesystem::path& path,
+    bool full,
+    std::size_t n_cpu
+) {
+    py::gil_scoped_release release;
+    return GraphPython(seqwin::load_graph(path, full, n_cpu));
+}
+
 void bind_python_classes(py::module_& module) {
-    bind_python_graph(module);
+    py::class_<NodesNumpy>(module, "Nodes")
+        .def("__len__", &NodesNumpy::size)
+        .def_readonly("kmers", &NodesNumpy::kmers)
+        .def_readonly("offsets", &NodesNumpy::offsets)
+        .def_readonly("prevalences", &NodesNumpy::prevalences)
+        .def_readonly("hashes", &NodesNumpy::hashes)
+        .attr("__module__") = public_module;
+
+    py::class_<GraphPython>(module, "Graph")
+        .def(py::init(
+            [](const py::sequence& assembly_paths,
+               std::size_t kmerlen,
+               std::size_t windowsize,
+               std::size_t n_cpu,
+               bool low_memory
+            ) {
+                const auto paths = normalize_paths(assembly_paths);
+                py::gil_scoped_release release;
+                return GraphPython(
+                    build(paths, kmerlen, windowsize, n_cpu, low_memory)
+                );
+            }),
+            py::arg("assembly_paths"),
+            py::arg("kmerlen"),
+            py::arg("windowsize"),
+            py::arg("n_cpu") = 4,
+            py::arg("low_memory") = false
+        )
+        .def_property_readonly("nodes", [](py::object self) {
+            const auto& graph = self.cast<const GraphPython&>();
+            const auto nodes = graph.view().nodes;
+            return NodesNumpy{
+                .kmers = to_numpy(nodes.kmers, self),
+                .offsets = to_numpy(nodes.offsets, self),
+                .prevalences = to_numpy(nodes.prevalences, self),
+                .hashes = to_numpy(nodes.hashes, self)
+            };
+        })
+        .def_property_readonly("edges", [](py::object self) {
+            const auto& graph = self.cast<const GraphPython&>();
+            return to_numpy(graph.view().edges, self);
+        })
+        .def_property_readonly("record_offsets", [](py::object self) {
+            const auto& graph = self.cast<const GraphPython&>();
+            return to_numpy(graph.view().record_offsets, self);
+        })
+        .def_property_readonly("assembly_nodes", [](py::object self) {
+            const auto& graph = self.cast<const GraphPython&>();
+            return to_numpy(graph.view().assembly_nodes, self);
+        })
+        .def_property_readonly("node_offsets", [](py::object self) {
+            const auto& graph = self.cast<const GraphPython&>();
+            return to_numpy(graph.view().node_offsets, self);
+        })
+        .def("save", &GraphPython::save, py::arg("path"))
+        .def("validate", &GraphPython::validate,
+            py::arg("full") = false,
+            py::arg("n_cpu") = 1
+        )
+        .def_static("load", &GraphPython::load,
+            py::arg("path"),
+            py::arg("full") = false,
+            py::arg("n_cpu") = 1
+        )
+        .attr("__module__") = public_module;
 
     py::class_<QueryResults>(module, "QueryResults")
         .def_property_readonly("nodes", [](py::object self) {

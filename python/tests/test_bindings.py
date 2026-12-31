@@ -140,6 +140,8 @@ def test_graph_round_trip(assembly_files, tmp_path, empty):
     assert all(owner() is not None for owner in owners)
     for name in GRAPH_DTYPES:
         np.testing.assert_array_equal(loaded[name], original[name], strict=True)
+        numpy_loaded = np.load(tmp_path / f'{name}.npy', allow_pickle=False)
+        np.testing.assert_array_equal(numpy_loaded, original[name], strict=True)
     del loaded, original
     gc.collect()
     assert all(owner() is None for owner in owners)

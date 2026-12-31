@@ -5,7 +5,6 @@ Type declarations for the Seqwin C++ extension
 import logging
 from collections.abc import Sequence
 from os import PathLike
-from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,7 +17,7 @@ class AssemblyPaths:
 
     Paths are normalized using `os.fspath()` and stored as C++ strings, avoiding repeated conversions.
     """
-    def __init__(self, assembly_paths: Sequence[str | Path]) -> None:
+    def __init__(self, assembly_paths: Sequence[str | PathLike[str]]) -> None:
         """Normalize and store assembly paths for native C++ calls."""
         ...
     def __len__(self) -> int:
@@ -66,6 +65,7 @@ class Graph:
 
     Example usage:
     ```python
+    >>> from pathlib import Path
     >>> from seqwin.core import Graph
     >>> graph = Graph(
     ...     assembly_paths = ['asm1.fasta', 'asm2.fasta'],
@@ -121,7 +121,7 @@ class Graph:
     """
     def __init__(
         self,
-        assembly_paths: Sequence[str | Path],
+        assembly_paths: Sequence[str | PathLike[str]],
         kmerlen: int,
         windowsize: int,
         n_cpu: int = 4,
@@ -130,7 +130,7 @@ class Graph:
         """Build a minimizer graph.
 
         Args:
-            assembly_paths (Sequence[str | Path]): Paths to input assemblies in FASTA format (plain or gzipped).
+            assembly_paths (Sequence[str | PathLike[str]]): Paths to input assemblies in FASTA format (plain or gzipped).
             kmerlen (int): K-mer length for minimizer sketch.
             windowsize (int): Window size for minimizer sketch.
             n_cpu (int, optional): Number of worker threads to use. [4]
@@ -304,7 +304,7 @@ class Signature:
         ...
 
 def _config_logger(
-    file: str | Path | None = None,
+    file: str | PathLike[str] | None = None,
     level: int = logging.INFO
 ) -> None:
     ...
@@ -312,13 +312,13 @@ def _config_logger(
 def _log(level: int, message: str) -> None:
     ...
 
-def read_fasta(path: str | Path) -> list[FastaRecord]:
+def read_fasta(path: str | PathLike[str]) -> list[FastaRecord]:
     """Read records from a plain-text or gzip-compressed FASTA file."""
     ...
 
 def _query_native(
     graph: Graph,
-    assembly_paths: Sequence[str | Path] | AssemblyPaths,
+    assembly_paths: Sequence[str | PathLike[str]] | AssemblyPaths,
     is_targets: NDArray[np.bool_],
     kmerlen: int,
     windowsize: int,
