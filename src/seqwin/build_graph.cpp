@@ -1,10 +1,9 @@
-#include "seqwin/graph.hpp"
+#include "seqwin/build_graph.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -12,13 +11,13 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/build_worker_graph.hpp"
-#include "seqwin/graph_storage.hpp"
+#include "seqwin/graph.hpp"
 #include "seqwin/merge_worker_graphs.hpp"
 #include "utils/logging.hpp"
 #include "utils/minimizer.hpp"
 #include "utils/thread_pool.hpp"
 
-namespace seqwin {
+namespace seqwin::internal {
 namespace {
 
 /**
@@ -31,9 +30,9 @@ Array<Kmer> recompute_kmers(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
-    internal::KmerMaps kmer_maps,
-    const Array<internal::WorkerGraph>& graphs,
-    const internal::GraphHeap& graph,
+    KmerMaps kmer_maps,
+    const Array<WorkerGraph>& graphs,
+    const GraphHeap& graph,
     utils::ThreadPool& pool
 ) {
     if (kmer_maps.size() != graphs.size()) {
@@ -44,7 +43,7 @@ Array<Kmer> recompute_kmers(
     pool.parallel_for(graphs.size(), [&](std::size_t worker_id) {
         const auto& worker_graph = graphs[worker_id];
         auto hash_to_cursor = std::move(kmer_maps[worker_id]);
-        internal::traverse_assemblies(
+        traverse_assemblies(
             assembly_paths,
             kmerlen,
             windowsize,
@@ -97,7 +96,7 @@ Array<Kmer> recompute_kmers(
  * Requires k-mers within each node to be ordered by record index.
  */
 void build_assembly_nodes(
-    internal::GraphHeap& graph,
+    GraphHeap& graph,
     utils::ThreadPool& pool
 ) {
     if (graph.record_offsets.empty()) {
@@ -186,7 +185,7 @@ void build_assembly_nodes(
 
 } // namespace
 
-Graph Graph::build(
+GraphHeap build_graph(
     const std::vector<std::string>& assembly_paths,
     std::size_t kmerlen,
     std::size_t windowsize,
@@ -208,7 +207,7 @@ Graph Graph::build(
         std::max<std::size_t>(1, n_cpu),
         std::max<std::size_t>(1, n_assemblies)
     );
-    if (n_workers > internal::max_workers) {
+    if (n_workers > max_workers) {
         throw std::runtime_error("Number of workers exceeds worker-node range");
     }
     utils::ThreadPool pool(n_workers);
@@ -218,12 +217,12 @@ Graph Graph::build(
         logger::info("- Low-memory mode enabled (two-pass minimizer computation)");
     }
 
-    Array<internal::WorkerGraph> graphs(n_workers);
+    Array<WorkerGraph> graphs(n_workers);
     logger::info("- Building worker graphs...");
     pool.parallel_for_chunks(n_assemblies, [&](
         std::size_t start, std::size_t stop, std::size_t worker_id
     ) {
-        graphs[worker_id] = internal::build_worker_graph(
+        graphs[worker_id] = build_worker_graph(
             assembly_paths,
             kmerlen,
             windowsize,
@@ -248,11 +247,11 @@ Graph Graph::build(
         );
     }
 
-    internal::GraphHeap graph;
+    GraphHeap graph;
     logger::info("{}", n_workers == 1
         ? "- Finalizing graph..."
         : "- Merging worker graphs...");
-    auto kmer_maps = internal::merge_worker_graphs(
+    auto kmer_maps = merge_worker_graphs(
         graphs,
         n_assemblies,
         graph,
@@ -279,7 +278,7 @@ Graph Graph::build(
     logger::info("- Graph contains {:L} minimizers", graph.nodes.kmers.size());
     logger::info("- Graph contains {:L} nodes (unique minimizer hashes)", graph.nodes.size());
     logger::info("- Graph contains {:L} weighted edges", graph.edges.size());
-    return Graph(std::make_unique<Storage>(std::move(graph)));
+    return graph;
 }
 
-} // namespace seqwin
+} // namespace seqwin::internal

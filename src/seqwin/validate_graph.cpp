@@ -1,4 +1,4 @@
-#include "seqwin/graph.hpp"
+#include "seqwin/validate_graph.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -11,7 +11,7 @@
 
 #include "utils/thread_pool.hpp"
 
-namespace seqwin {
+namespace seqwin::internal {
 namespace {
 
 using Err = std::invalid_argument;
@@ -202,8 +202,6 @@ void validate_edges(
 
 } // namespace
 
-namespace internal {
-
 void validate_graph(
     const GraphView& graph,
     bool full,
@@ -222,10 +220,4 @@ void validate_graph(
     validate_edges(graph, n_assemblies, pool);
 }
 
-} // namespace internal
-
-void Graph::validate(bool full, std::size_t n_cpu) const {
-    internal::validate_graph(view(), full, n_cpu);
-}
-
-} // namespace seqwin
+} // namespace seqwin::internal

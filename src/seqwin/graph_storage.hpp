@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <utility>
 #include <variant>
 
 #include "seqwin/graph.hpp"
@@ -68,15 +67,16 @@ private:
 } // namespace internal
 
 struct Graph::Storage {
-    std::variant<internal::GraphHeap, internal::GraphMmap> graph;
+    explicit Storage(internal::GraphHeap&& heap);
+    explicit Storage(internal::GraphMmap&& mmap);
 
-    explicit Storage(internal::GraphHeap&& heap)
-        : graph(std::move(heap))
-    {}
+    GraphView view() const & noexcept;
+    GraphView view() const && = delete;
 
-    explicit Storage(const std::filesystem::path& path)
-        : graph(std::in_place_type<internal::GraphMmap>, path)
-    {}
+    void save(const std::filesystem::path& path) const;
+
+private:
+    std::variant<internal::GraphHeap, internal::GraphMmap> graph_;
 };
 
 } // namespace seqwin
