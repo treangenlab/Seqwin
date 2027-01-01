@@ -1,5 +1,8 @@
+import errno
 import gc
+import gzip
 import pickle
+import sys
 import weakref
 from operator import attrgetter
 
@@ -7,7 +10,7 @@ import numpy as np
 import pytest
 
 from seqwin.config import config_logger
-from seqwin.core import AssemblyPaths, Graph, QueryResults, Signature
+from seqwin.core import AssemblyPaths, Graph, QueryResults, Signature, read_fasta
 from seqwin.core._native import _query_native
 
 
@@ -103,6 +106,51 @@ def test_native_log_error_includes_filename(tmp_path):
     with pytest.raises(OSError) as error:
         config_logger(log)
     assert error.value.filename == str(log)
+
+
+def test_fasta_open_error_includes_filename(tmp_path):
+    path = tmp_path / 'missing.fa.gz'
+    with pytest.raises(FileNotFoundError) as error:
+        read_fasta(path)
+    assert error.value.errno == errno.ENOENT
+    assert error.value.filename == str(path)
+
+
+@pytest.mark.parametrize('truncated', [False, True])
+def test_read_fasta_rejects_invalid_gzip(tmp_path, truncated):
+    path = tmp_path / 'invalid.fa.gz'
+    data = bytearray(gzip.compress(b'>record\nACGTAC\n'))
+    if truncated:
+        del data[-1:]
+    else:
+        data[-8] ^= 1    # Corrupt the CRC in the gzip trailer.
+    path.write_bytes(data)
+    with pytest.raises(ValueError):
+        read_fasta(path)
+
+
+def test_graph_load_error_includes_array_filename(tmp_path):
+    directory = tmp_path / 'gráph'
+    directory.mkdir()
+    with pytest.raises(FileNotFoundError) as error:
+        Graph.load(directory)
+    assert error.value.errno == errno.ENOENT
+    assert error.value.filename == str(directory / 'kmers.npy')
+    if sys.platform == 'win32':
+        assert error.value.winerror == 2  # ERROR_FILE_NOT_FOUND
+
+
+@pytest.mark.parametrize('output', ['fasta_path', 'csv_path'])
+def test_signature_output_error_includes_filename(assembly_files, tmp_path, output):
+    graph = _build(assembly_files)
+    path = tmp_path / 'missing' / 'signatures'
+    outputs = dict(fasta_path=str(tmp_path / 'signatures.fa'),
+                   csv_path=str(tmp_path / 'signatures.csv'))
+    outputs[output] = str(path)
+    with pytest.raises(FileNotFoundError) as error:
+        _query(graph, assembly_files, **outputs)
+    assert error.value.errno == errno.ENOENT
+    assert error.value.filename == str(path)
 
 
 def _check_view(view, repeated, dtype):

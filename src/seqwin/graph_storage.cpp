@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -90,8 +91,22 @@ void Graph::Storage::save(const std::filesystem::path& path) const {
     if (!graph) {
         throw std::invalid_argument("Cannot save a memory-mapped graph");
     }
-    if (!std::filesystem::is_directory(path)) {
-        throw std::invalid_argument("Expected an existing graph directory: " + path.string());
+    std::error_code error;
+    const auto status = std::filesystem::status(path, error);
+    if (error) {
+        throw std::filesystem::filesystem_error("Unable to inspect graph directory", path, error);
+    }
+    if (!std::filesystem::exists(status)) {
+        throw std::filesystem::filesystem_error(
+            "Graph output directory does not exist", path,
+            std::make_error_code(std::errc::no_such_file_or_directory)
+        );
+    }
+    if (!std::filesystem::is_directory(status)) {
+        throw std::filesystem::filesystem_error(
+            "Invalid graph output directory", path,
+            std::make_error_code(std::errc::not_a_directory)
+        );
     }
     const auto view = graph->view();
     npy::write(path / "kmers.npy", view.nodes.kmers);

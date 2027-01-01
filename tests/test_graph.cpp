@@ -53,7 +53,7 @@ TEST_CASE_METHOD(GraphSample, "Moving a graph preserves borrowed arrays", "[grap
 }
 
 TEST_CASE_METHOD(GraphSample, "Graph I/O rejects invalid directories, arrays and graph contents", "[graph]") {
-    CHECK_THROWS_AS(graph.save(dir.path("missing")), std::invalid_argument);
+    CHECK_THROWS_AS(graph.save(dir.path("missing")), std::filesystem::filesystem_error);
     graph.save(dir.path(""));
     SECTION("Malformed header") {
         dir.write("edges.npy", "invalid header");

@@ -18,11 +18,21 @@ namespace seqwin::utils {
 template <typename T>
 class ArrayMmap {
 public:
+    /**
+     * @brief Map and validate an NPY array.
+     *
+     * The file must contain a canonical NPY 1.0 array with the dtype expected
+     * for `T`. Its contents must remain unchanged while the mapping is in use.
+     *
+     * @param path Path to the NPY file.
+     * @throws std::filesystem::filesystem_error If the file cannot be mapped.
+     * @throws std::invalid_argument If the NPY data or payload alignment is invalid.
+     */
     explicit ArrayMmap(const std::filesystem::path& path) {
         std::error_code error;
         mapping_.map(path.native(), error);
         if (error) {
-            throw std::system_error(error, "Unable to map NPY: " + path.string());
+            throw std::filesystem::filesystem_error("Unable to map NPY", path, error);
         }
 
         try {

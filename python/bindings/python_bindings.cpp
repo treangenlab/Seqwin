@@ -2,10 +2,12 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <exception>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -23,6 +25,42 @@ namespace py = pybind11;
 
 namespace seqwin::bindings {
 namespace {
+
+void translate_filesystem_error(std::exception_ptr exception) {
+    if (!exception) {
+        return;
+    }
+    try {
+        std::rethrow_exception(exception);
+    } catch (const std::filesystem::filesystem_error& error) {
+        const auto& path = error.path1().native();
+        const auto size = static_cast<Py_ssize_t>(path.size());
+#ifdef _WIN32
+        auto filename = py::reinterpret_steal<py::object>(
+            PyUnicode_FromWideChar(path.data(), size)
+        );
+#else
+        auto filename = py::reinterpret_steal<py::object>(
+            PyUnicode_DecodeFSDefaultAndSize(path.data(), size)
+        );
+#endif
+        if (!filename) {
+            return;
+        }
+#ifdef _WIN32
+        if (error.code().category() == std::system_category()) {
+            PyErr_SetExcFromWindowsErrWithFilenameObject(
+                PyExc_OSError,
+                error.code().value(),
+                filename.ptr()
+            );
+            return;
+        }
+#endif
+        errno = error.code().value();
+        PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, filename.ptr());
+    }
+}
 
 std::string normalize_path(const py::handle& path) {
     auto normalized = py::reinterpret_steal<py::object>(PyOS_FSPath(path.ptr()));
@@ -76,6 +114,8 @@ std::vector<std::string> normalize_paths(const py::handle& assembly_paths) {
 using namespace seqwin::bindings;
 
 PYBIND11_MODULE(_native, m) {
+    py::register_local_exception_translator(&translate_filesystem_error);
+
     PYBIND11_NUMPY_DTYPE(seqwin::Kmer, pos, record_idx);
     PYBIND11_NUMPY_DTYPE(seqwin::RetainedNode, idx, n_tar, n_neg);
     PYBIND11_NUMPY_DTYPE(seqwin::Edge, first, second, weight);
@@ -102,14 +142,7 @@ PYBIND11_MODULE(_native, m) {
 
     m.def("_config_logger",
         [](const std::optional<std::filesystem::path>& file, int level) {
-            try {
-                seqwin::logger::configure(file, static_cast<seqwin::logger::Level>(level));
-            } catch (const std::filesystem::filesystem_error& error) {
-                const auto filename = py::str(py::cast(error.path1()));
-                errno = error.code().value();
-                PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, filename.ptr());
-                throw py::error_already_set();
-            }
+            seqwin::logger::configure(file, static_cast<seqwin::logger::Level>(level));
         },
         py::arg("file") = py::none(),
         py::arg("level") = static_cast<int>(seqwin::logger::Level::INFO)

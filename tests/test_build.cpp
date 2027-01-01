@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <ranges>
 #include <stdexcept>
@@ -202,9 +203,12 @@ TEST_CASE("Build rejects invalid sketch parameters and unreadable or malformed i
 
     TempDir dir;
     const auto valid = dir.write("valid.fa", ">ok\nACGTAC\n");
-    CHECK_THROWS_AS(Graph::build({valid, dir.path("missing.fa")}, 5, 1, 2), std::runtime_error);
-    CHECK_THROWS_AS(Graph::build({dir.write("header.fa", "ACGTAC\n")}, 5, 1), std::runtime_error);
-    CHECK_THROWS_AS(Graph::build({dir.write("empty.fa", ">id\n")}, 5, 1), std::runtime_error);
+    CHECK_THROWS_AS(
+        Graph::build({valid, dir.path("missing.fa")}, 5, 1, 2),
+        std::filesystem::filesystem_error
+    );
+    CHECK_THROWS_AS(Graph::build({dir.write("header.fa", "ACGTAC\n")}, 5, 1), std::invalid_argument);
+    CHECK_THROWS_AS(Graph::build({dir.write("empty.fa", ">id\n")}, 5, 1), std::invalid_argument);
 }
 
 TEST_CASE("Uneven worker partitions and low-memory replay preserve the entire graph", "[build]") {

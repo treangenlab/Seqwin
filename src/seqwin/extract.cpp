@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <ios>
@@ -14,12 +16,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
 
 #include "seqwin/array.hpp"
+#include "utils/errors.hpp"
 #include "utils/fasta_reader.hpp"
 #include "utils/logging.hpp"
 #include "utils/radix_sort.hpp"
@@ -402,34 +406,63 @@ void fetch_signature_sequences(
     const double total_tar_inv = 1.0 / total_tar;
     fasta.exceptions(std::ios::failbit | std::ios::badbit);
     csv.exceptions(std::ios::failbit | std::ios::badbit);
-    fasta.open(fasta_path, std::ios::binary);
-    csv.open(csv_path, std::ios::binary);
-    csv.imbue(std::locale::classic());
-    csv << std::setprecision(std::numeric_limits<double>::max_digits10);
-    for (std::size_t i = 0; i < METADATA_NAMES.size(); ++i) {
-        if (i > 0) {
-            csv << ',';
+
+    const auto output = [](
+        const std::string& path,
+        const char* message,
+        auto&& operation
+    ) {
+        errno = 0;
+        try {
+            operation();
+        } catch (const std::ios_base::failure& error) {
+            const int error_number = errno;
+            const auto& code = error.code();
+            // A generic stream failure carries no underlying filesystem error code
+            if (code && code != std::make_error_code(std::io_errc::stream)) {
+                throw std::filesystem::filesystem_error(message, path, code);
+            }
+            errors::throw_file_error(message, path, error_number);
         }
-        write_csv_field(csv, METADATA_NAMES[i]);
-    }
-    csv << '\n';
+    };
+    output(fasta_path, "Unable to open signature FASTA", [&] {
+        fasta.open(fasta_path, std::ios::binary);
+    });
+    output(csv_path, "Unable to open signature CSV", [&] {
+        csv.open(csv_path, std::ios::binary);
+    });
+    output(csv_path, "Unable to write signature CSV", [&] {
+        csv.imbue(std::locale::classic());
+        csv << std::setprecision(std::numeric_limits<double>::max_digits10);
+        for (std::size_t i = 0; i < METADATA_NAMES.size(); ++i) {
+            if (i > 0) {
+                csv << ',';
+            }
+            write_csv_field(csv, METADATA_NAMES[i]);
+        }
+        csv << '\n';
+    });
     for (std::size_t i = 0; i < signatures.size(); ++i) {
         const auto& sig = signatures[i];
         const auto& rec = fasta_records[i];
-        fasta << '>' << rec.id << '\n';
-        const std::string_view sequence = rec.sequence;
-        for (std::size_t pos = 0; pos < sequence.size(); pos += fasta_width) {
-            fasta << sequence.substr(pos, fasta_width) << '\n';
-        }
-        write_csv_field(csv, rec.id);
-        csv << ','
-            << sig.stop - sig.start << ','
-            << sig.n_tar * total_tar_inv << ','
-            << sig.n_kmers << ','
-            << sig.n_repeats << '\n';
+        output(fasta_path, "Unable to write signature FASTA", [&] {
+            fasta << '>' << rec.id << '\n';
+            const std::string_view sequence = rec.sequence;
+            for (std::size_t pos = 0; pos < sequence.size(); pos += fasta_width) {
+                fasta << sequence.substr(pos, fasta_width) << '\n';
+            }
+        });
+        output(csv_path, "Unable to write signature CSV", [&] {
+            write_csv_field(csv, rec.id);
+            csv << ','
+                << sig.stop - sig.start << ','
+                << sig.n_tar * total_tar_inv << ','
+                << sig.n_kmers << ','
+                << sig.n_repeats << '\n';
+        });
     }
-    fasta.close();
-    csv.close();
+    output(fasta_path, "Unable to close signature FASTA", [&] { fasta.close(); });
+    output(csv_path, "Unable to close signature CSV", [&] { csv.close(); });
     logger::info("- Signature sequences saved as {}", fasta_path);
     logger::info("- Signature metadata saved as {}", csv_path);
 }

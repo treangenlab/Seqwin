@@ -87,7 +87,6 @@ class Graph:
     True
     ```
     """
-
     def __init__(
         self,
         assembly_paths: Sequence[str | PathLike[str]],
@@ -107,6 +106,12 @@ class Graph:
             windowsize: Window size for minimizer sketch, greater than zero.
             n_cpu: Maximum number of workers to use.
             low_memory: Enable low-memory construction.
+
+        Raises:
+            ValueError: If sketch parameters are invalid or an input file contains malformed FASTA or gzip data.
+            OverflowError: If construction exceeds a supported numerical limit.
+            RuntimeError: If decompression fails unexpectedly or low-memory recomputation finds inconsistent input.
+            OSError: If a FASTA file operation fails.
         """
         ...
     @property
@@ -164,6 +169,10 @@ class Graph:
 
         Returns:
             A memory-mapped graph.
+
+        Raises:
+            ValueError: If the NPY data or graph contents are invalid.
+            OSError: If an NPY file cannot be mapped.
         """
         ...
     def save(self, path: str | PathLike[str]) -> None:
@@ -173,6 +182,10 @@ class Graph:
 
         Args:
             path: Existing output directory.
+
+        Raises:
+            ValueError: If the graph is memory-mapped.
+            OSError: If the output directory is unavailable or an NPY file cannot be opened, written, or closed.
         """
         ...
     def validate(self, full: bool = False, n_cpu: int = 1) -> None:
@@ -303,7 +316,19 @@ def _log(level: int, message: str) -> None:
     ...
 
 def read_fasta(path: str | PathLike[str]) -> list[FastaRecord]:
-    """Read records from a plain-text or gzip-compressed FASTA file."""
+    """Read records from a plain-text or gzip-compressed FASTA file.
+
+    Args:
+        path: Path to a FASTA or `.gz` FASTA file.
+
+    Returns:
+        A list of parsed FASTA records.
+
+    Raises:
+        ValueError: If the FASTA or gzip data is malformed or truncated.
+        RuntimeError: If an unexpected gzip library error occurs.
+        OSError: If a file operation fails.
+    """
     ...
 
 def _query_native(

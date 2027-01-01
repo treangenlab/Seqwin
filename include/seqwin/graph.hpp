@@ -106,6 +106,12 @@ public:
      * @param n_cpu Maximum number of workers to use.
      * @param low_memory Enable low-memory construction.
      * @return A heap-backed graph.
+     * @throws std::invalid_argument If sketch parameters are invalid or an input file contains
+     * malformed FASTA or gzip data.
+     * @throws std::overflow_error If construction exceeds a supported numerical limit.
+     * @throws std::runtime_error If decompression fails unexpectedly or low-memory recomputation
+     * finds inconsistent input.
+     * @throws std::filesystem::filesystem_error If a FASTA file operation fails.
      */
     static Graph build(
         const std::vector<std::string>& assembly_paths,
@@ -125,6 +131,8 @@ public:
      * @param full Enable full validation.
      * @param n_cpu Maximum number of workers for full validation.
      * @return A memory-mapped graph.
+     * @throws std::invalid_argument If the NPY data or graph contents are invalid.
+     * @throws std::filesystem::filesystem_error If an NPY file cannot be mapped.
      */
     static Graph load(
         const std::filesystem::path& path,
@@ -149,6 +157,9 @@ public:
      * Existing graph files are overwritten.
      *
      * @param path Existing output directory.
+     * @throws std::invalid_argument If the graph is memory-mapped or moved-from.
+     * @throws std::filesystem::filesystem_error If the output directory is unavailable
+     * or an NPY file cannot be opened, written, or closed.
      */
     void save(const std::filesystem::path& path) const;
 

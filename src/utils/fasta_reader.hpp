@@ -25,8 +25,10 @@ struct FastaRecord {
  *
  * @param path Path to a FASTA or `.gz` FASTA file.
  * @param visit Callback that returns true to continue or false to stop reading.
- * @throws `std::runtime_error` If the file cannot be opened or read, or the FASTA
- * format is invalid.
+ * @throws std::invalid_argument If the FASTA or gzip data is malformed or truncated.
+ * @throws std::runtime_error If an unexpected gzip library error occurs.
+ * @throws std::bad_alloc If zlib reports a memory allocation failure.
+ * @throws std::filesystem::filesystem_error If a file operation fails.
  */
 void stream_fasta(
     const std::string& path,
@@ -38,8 +40,10 @@ void stream_fasta(
  *
  * @param path Path to a FASTA or `.gz` FASTA file.
  * @return Vector of parsed FASTA records.
- * @throws `std::runtime_error` If the file cannot be opened or read, or the FASTA
- * format is invalid.
+ * @throws std::invalid_argument If the FASTA or gzip data is malformed or truncated.
+ * @throws std::runtime_error If an unexpected gzip library error occurs.
+ * @throws std::bad_alloc If zlib reports a memory allocation failure.
+ * @throws std::filesystem::filesystem_error If a file operation fails.
  */
 std::vector<FastaRecord> read_fasta(const std::string& path);
 

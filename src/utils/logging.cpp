@@ -8,7 +8,8 @@
 #include <locale>
 #include <mutex>
 #include <string>
-#include <system_error>
+
+#include "utils/errors.hpp"
 
 namespace seqwin::logger {
 namespace {
@@ -73,10 +74,8 @@ void configure(
         errno = 0;
         stream.open(*file, std::ios::app);
         if (!stream) {
-            const auto error = errno
-                ? std::error_code(errno, std::generic_category())
-                : std::make_error_code(std::errc::io_error);
-            throw std::filesystem::filesystem_error("Could not open log file", *file, error);
+            const int error_number = errno;
+            errors::throw_file_error("Could not open log file", *file, error_number);
         }
     }
     log_file.swap(stream);

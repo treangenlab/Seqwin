@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <cstddef>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -14,6 +16,8 @@
 #include <vector>
 
 #include <zlib.h>
+
+#include "utils/errors.hpp"
 
 namespace seqwin::utils {
 namespace {
@@ -49,7 +53,7 @@ void read_fasta_core(
 
     auto finish_record = [&]() {
         if (current.sequence.empty()) {
-            throw std::runtime_error(
+            throw std::invalid_argument(
                 "Invalid FASTA: empty sequence for record '" + current.id + "' in " +
                 path + " at line " + std::to_string(header_line)
             );
@@ -74,7 +78,7 @@ void read_fasta_core(
             const std::string record = have_current && !is_header
                 ? " in sequence for record '" + current.id + "'"
                 : "";
-            throw std::runtime_error(
+            throw std::invalid_argument(
                 "Invalid FASTA: embedded null byte" + record + " in " + path +
                 " at line " + std::to_string(line_number)
             );
@@ -85,7 +89,7 @@ void read_fasta_core(
         if (is_header) {
             current.id = extract_id(line.substr(1));
             if (current.id.empty()) {
-                throw std::runtime_error(
+                throw std::invalid_argument(
                     "Invalid FASTA: empty record ID in " + path +
                     " at line " + std::to_string(line_number)
                 );
@@ -97,7 +101,7 @@ void read_fasta_core(
         }
 
         if (!have_current) {
-            throw std::runtime_error(
+            throw std::invalid_argument(
                 "Invalid FASTA: sequence encountered before header in " + path +
                 " at line " + std::to_string(line_number)
             );
@@ -130,16 +134,21 @@ void read_plain_fasta(
     const std::string& path,
     const std::function<bool(FastaRecord&&)>& visit
 ) {
-    std::ifstream in(path);
+    std::ifstream in;
+    errno = 0;
+    in.open(path);
     if (!in) {
-        throw std::runtime_error("Unable to open FASTA: " + path);
+        const int error_number = errno;
+        errors::throw_file_error("Unable to open FASTA", path, error_number);
     }
 
     std::string line_storage;
     read_fasta_core(path, visit, [&](std::string_view& line) -> bool {
+        errno = 0;
         if (!std::getline(in, line_storage)) {
+            const int error_number = errno;
             if (in.bad() || !in.eof()) {
-                throw std::runtime_error("FASTA read error: " + path);
+                errors::throw_file_error("Unable to read FASTA", path, error_number);
             }
             return false;
         }
@@ -148,12 +157,42 @@ void read_plain_fasta(
     });
 }
 
+[[noreturn]] void throw_gzip_error(
+    const char* operation,
+    const std::string& path,
+    int status,
+    int error_number,
+    const char* description
+) {
+    if (status == Z_MEM_ERROR) {
+        throw std::bad_alloc();
+    }
+
+    const std::string detail = " (zlib " + std::to_string(status) + "): " +
+        (description && *description ? description : "unknown error");
+    if (status == Z_ERRNO) {
+        const std::string message = operation + detail;
+        errors::throw_file_error(message.c_str(), path, error_number);
+    }
+    const std::string message = std::string(operation) + " for " + path + detail;
+    // The gzip read and close APIs use Z_BUF_ERROR for incomplete streams
+    if (status == Z_DATA_ERROR || status == Z_BUF_ERROR) {
+        throw std::invalid_argument(message);
+    }
+    throw std::runtime_error(message);
+}
+
 void read_gz_fasta(
     const std::string& path,
     const std::function<bool(FastaRecord&&)>& visit
 ) {
+    errno = 0;
     gzFile raw_gz = gzopen(path.c_str(), "rbG");
+    const int open_error = errno;
     if (raw_gz == nullptr) {
+        if (open_error) {
+            errors::throw_file_error("Unable to open gzip FASTA", path, open_error);
+        }
         throw std::runtime_error("Unable to open gzip FASTA: " + path);
     }
 
@@ -173,18 +212,17 @@ void read_gz_fasta(
             return;
         }
 
+        errno = 0;
         const int bytes = gzread(
             gz.get(),
             buf.data(),
             static_cast<unsigned int>(buf.size())
         );
+        const int read_error = errno;
         int errnum = Z_OK;
         const char* err = gzerror(gz.get(), &errnum);
         if (bytes < 0 || errnum != Z_OK) {
-            throw std::runtime_error(
-                "gzip read error for " + path + " (zlib " + std::to_string(errnum) + "): " +
-                (err && *err ? err : "unknown")
-            );
+            throw_gzip_error("Unable to read gzip FASTA", path, errnum, read_error, err);
         }
         if (bytes == 0) {
             at_eof = true;
@@ -232,12 +270,14 @@ void read_gz_fasta(
             }
         }
     });
+    errno = 0;
     const int status = gzclose(gz.release());
+    const int close_error = errno;
     if (status != Z_OK) {
-        throw std::runtime_error(
-            "gzip close error for " + path + " (zlib " + std::to_string(status) + "): " +
-            zError(status)
-        );
+        const char* description = status == Z_BUF_ERROR
+            ? "unexpected end of file"
+            : zError(status);
+        throw_gzip_error("Unable to close gzip FASTA", path, status, close_error, description);
     }
 }
 

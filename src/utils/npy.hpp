@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cerrno>
 #include <charconv>
 #include <climits>
 #include <cstddef>
@@ -16,6 +17,8 @@
 #include <string_view>
 #include <system_error>
 #include <type_traits>
+
+#include "utils/errors.hpp"
 
 namespace seqwin::npy {
 namespace detail {
@@ -137,7 +140,7 @@ Header parse_header(std::span<const std::byte> file) {
 /**
  * @brief Write a contiguous array as a canonical NPY 1.0 file.
  * @throws `std::length_error` If the header exceeds the NPY 1.0 size limit.
- * @throws `std::runtime_error` If the file cannot be opened or written.
+ * @throws `std::filesystem::filesystem_error` If the file cannot be opened, written, or closed.
  */
 template <typename T>
 void write(
@@ -166,30 +169,42 @@ void write(
         static_cast<char>(header.size() & 0xff),
         static_cast<char>(header.size() >> 8)
     };
-    std::ofstream out(path, std::ios::binary);
+    std::ofstream out;
+    errno = 0;
+    out.open(path, std::ios::binary);
     if (!out) {
-        throw std::runtime_error("Unable to open NPY for writing: " + path.string());
+        const int error_number = errno;
+        errors::throw_file_error("Unable to open NPY for writing", path, error_number);
     }
-    out.write(detail::v1_magic.data(), detail::v1_magic.size());
-    out.write(header_length, sizeof(header_length));
-    out.write(header.data(), header.size());
+    const auto write_chunk = [&](const char* data, std::streamsize size) {
+        errno = 0;
+        if (!out.write(data, size)) {
+            const int error_number = errno;
+            errors::throw_file_error("Unable to write NPY", path, error_number);
+        }
+    };
+    write_chunk(detail::v1_magic.data(), detail::v1_magic.size());
+    write_chunk(header_length, sizeof(header_length));
+    write_chunk(header.data(), header.size());
 
     // Keep each stream write bounded
     constexpr auto max_chunk_size = std::min<std::uintmax_t>(
         1UL << 30, std::numeric_limits<std::streamsize>::max()
     );
     auto payload = std::as_bytes(values);
-    while (out && !payload.empty()) {
+    while (!payload.empty()) {
         const auto chunk_size = std::min<std::uintmax_t>(payload.size(), max_chunk_size);
-        out.write(
+        write_chunk(
             reinterpret_cast<const char*>(payload.data()),
             static_cast<std::streamsize>(chunk_size)
         );
         payload = payload.subspan(static_cast<std::size_t>(chunk_size));
     }
+    errno = 0;
     out.close();
     if (!out) {
-        throw std::runtime_error("Unable to write NPY: " + path.string());
+        const int error_number = errno;
+        errors::throw_file_error("Unable to close NPY", path, error_number);
     }
 }
 
