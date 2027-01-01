@@ -11,6 +11,14 @@
 namespace seqwin {
 namespace internal {
 
+/**
+ * @brief Owning counterpart of `NodesView` used during graph construction.
+ *
+ * `merge_worker_graphs()` populates `hashes` and `offsets`.
+ * `kmers` is materialized by `merge_worker_graphs()` in standard mode
+ * or by `recompute_kmers()` in low-memory mode.
+ * `build_assembly_nodes()` computes `prevalences`.
+ */
 struct Nodes {
     Array<Kmer> kmers;
     Array<std::size_t> offsets;
@@ -22,6 +30,14 @@ struct Nodes {
     }
 };
 
+/**
+ * @brief Mutable graph representation used by `build_graph()`.
+ *
+ * Arrays are populated in place.
+ * The completed `GraphHeap` is moved into `Graph::Storage` by `Graph::build()`.
+ *
+ * `view()` does not require the graph to be fully constructed or validated.
+ */
 struct GraphHeap {
     Nodes nodes;
     Array<Edge> edges;
@@ -46,6 +62,14 @@ struct GraphHeap {
     GraphView view() const && = delete;
 };
 
+/**
+ * @brief Read-only, memory-mapped counterpart of `GraphHeap`.
+ *
+ * Each array is backed by a separate `utils::ArrayMmap` instance,
+ * which validates the NPY file and owns its read-only mapping.
+ *
+ * `view()` references the mapped payloads directly.
+ */
 class GraphMmap {
 public:
     explicit GraphMmap(const std::filesystem::path& path);
@@ -66,6 +90,10 @@ private:
 
 } // namespace internal
 
+/**
+ * @brief Private storage representation of `Graph`.
+ * Holds either a `GraphHeap` or a `GraphMmap`.
+ */
 struct Graph::Storage {
     explicit Storage(internal::GraphHeap&& heap);
     explicit Storage(internal::GraphMmap&& mmap);
@@ -73,6 +101,11 @@ struct Graph::Storage {
     GraphView view() const & noexcept;
     GraphView view() const && = delete;
 
+    /**
+     * @brief Serialize the `GraphHeap` alternative of `graph_`.
+     *
+     * Rejects `GraphMmap` to prevent overwriting its own mmap files.
+     */
     void save(const std::filesystem::path& path) const;
 
 private:

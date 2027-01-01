@@ -12,7 +12,7 @@
 
 namespace seqwin {
 
-static_assert(sizeof(std::size_t) == 8, "Seqwin graph I/O requires a 64-bit platform");
+static_assert(sizeof(std::size_t) == 8, "Seqwin graph NPY format requires an 8-byte std::size_t");
 
 static_assert(std::is_trivially_copyable_v<Kmer>);
 static_assert(std::is_standard_layout_v<Kmer>);

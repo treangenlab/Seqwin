@@ -1,5 +1,5 @@
 """
-Type declarations for the Seqwin C++ extension
+Type stubs and documentation for the Python bindings of the Seqwin C++ library.
 """
 
 import logging
@@ -36,20 +36,22 @@ class FastaRecord:
         ...
 
 class Nodes:
-    """Parallel arrays representing nodes in the final k-mer graph."""
+    """Parallel node arrays."""
     def __len__(self) -> int:
         """Number of graph nodes."""
         ...
     @property
     def kmers(self) -> NDArray[np.void]:
         """K-mer occurrences grouped by node, ordered by record index and position.
-            - 'pos' (uint32): 0-based position of the k-mer within its FASTA record.
-            - 'record_idx' (uint32): 0-based global index of the FASTA record.
+
+        Fields:
+            pos (uint32): 0-based start position of the k-mer within its FASTA record.
+            record_idx (uint32): 0-based global FASTA record index across all input assemblies.
         """
         ...
     @property
     def offsets(self) -> NDArray[np.uintp]:
-        """Cumulative offsets into `kmers` by node, including the final sentinel."""
+        """Cumulative k-mer offsets by node, ending at `len(kmers)`."""
         ...
     @property
     def prevalences(self) -> NDArray[np.uint32]:
@@ -61,9 +63,14 @@ class Nodes:
         ...
 
 class Graph:
-    """The Seqwin minimizer graph class.
+    """A Seqwin minimizer graph.
 
-    Example usage:
+    Each node represents a unique minimizer hash. Edges connect consecutive minimizers within
+    a FASTA record and are weighted by the number of assemblies containing the adjacency.
+
+    Graph arrays are exposed as read-only NumPy views.
+
+    Examples:
     ```python
     >>> from pathlib import Path
     >>> from seqwin.core import Graph
@@ -79,46 +86,8 @@ class Graph:
     >>> len(loaded.nodes) == len(graph.nodes)
     True
     ```
-    `Graph.save()` writes the native graph to NumPy `.npy` files in an existing directory.
-    `Graph.load()` loads these files using read-only memory mapping.
-
-    Nodes:
-        Each node represents a unique k-mer hash. Nodes are ordered by ascending hash.
-
-        The node arrays share the same node indices. For node `i`,
-        `kmers[offsets[i]:offsets[i + 1]]` contains its k-mer occurrences,
-        `prevalences[i]` is its assembly prevalence, and `hashes[i]` is its hash.
-    ```python
-    >>> kmers, offsets = graph.nodes.kmers, graph.nodes.offsets
-    >>> prevalences, hashes = graph.nodes.prevalences, graph.nodes.hashes
-    >>> node_idx = 0
-    >>> node_kmers = kmers[offsets[node_idx]:offsets[node_idx + 1]]
-    >>> node_hash = hashes[node_idx]
-    >>> node_prevalence = prevalences[node_idx]
-    ```
-
-    Edges:
-        Each edge connects two nodes by their node indices.
-        Edges are undirected and sorted by descending weight.
-
-    FASTA record indices:
-        Each k-mer's `record_idx` is a global FASTA record index.
-        Use `record_offsets` to recover the assembly index and the original record index of each k-mer.
-    ```python
-    >>> import numpy as np
-    >>> record_offsets = graph.record_offsets
-    >>> assembly_indices = np.searchsorted(
-    ...     record_offsets,
-    ...     kmers['record_idx'],
-    ...     side='right',
-    ... ) - 1
-    >>> record_indices = kmers['record_idx'] - record_offsets[assembly_indices]
-    ```
-
-    Assembly-to-node index:
-        `assembly_nodes` stores the unique node indices present in each assembly, in ascending node-index order.
-        For assembly `i`, `assembly_nodes[node_offsets[i]:node_offsets[i + 1]]` contains its node indices.
     """
+
     def __init__(
         self,
         assembly_paths: Sequence[str | PathLike[str]],
@@ -127,76 +96,95 @@ class Graph:
         n_cpu: int = 4,
         low_memory: bool = False,
     ) -> None:
-        """Build a minimizer graph.
+        """Build a minimizer graph from assembly FASTA files.
+
+        Low-memory mode recomputes minimizers in a second pass to reduce peak memory usage.
+        Input files must remain unchanged between passes.
 
         Args:
-            assembly_paths (Sequence[str | PathLike[str]]): Paths to input assemblies in FASTA format (plain or gzipped).
-            kmerlen (int): K-mer length for minimizer sketch.
-            windowsize (int): Window size for minimizer sketch.
-            n_cpu (int, optional): Number of worker threads to use. [4]
-            low_memory (bool, optional): Recompute minimizers in a second pass to reduce peak memory. [False]
+            assembly_paths: Paths to plain or gzipped FASTA files, in assembly order.
+            kmerlen: K-mer length, between 5 and 65535 inclusive.
+            windowsize: Window size for minimizer sketch, greater than zero.
+            n_cpu: Maximum number of workers to use.
+            low_memory: Enable low-memory construction.
         """
         ...
     @property
     def nodes(self) -> Nodes:
-        """Parallel node arrays; the returned object keeps graph storage alive."""
+        """Read-only NumPy views of the parallel node arrays.
+
+        For node `i`, `kmers[offsets[i]:offsets[i + 1]]` contains its k-mer occurrences,
+        `prevalences[i]` is its assembly prevalence, and `hashes[i]` is its hash.
+        """
         ...
     @property
     def edges(self) -> NDArray[np.void]:
-        """Endpoints are node indices; sorted by descending weight, then ascending endpoints.
-            - 'first' (uintp): Index of the smaller endpoint.
-            - 'second' (uintp): Index of the larger endpoint.
-            - 'weight' (uintp): Number of assemblies where the endpoints are adjacent.
+        """Edges sorted by descending weight, then ascending endpoint indices.
+
+        Fields:
+            first (uintp): Index of the smaller endpoint.
+            second (uintp): Index of the larger endpoint.
+            weight (uintp): Number of assemblies where the endpoints are adjacent.
         """
         ...
     @property
     def record_offsets(self) -> NDArray[np.uint32]:
-        """Cumulative global FASTA record offsets by assembly, including the final sentinel."""
+        """Cumulative FASTA record offsets by assembly, ending at the total record count."""
         ...
     @property
     def assembly_nodes(self) -> NDArray[np.uintp]:
-        """Unique node indices grouped by assembly, sorted in ascending order within each assembly."""
+        """Unique node indices grouped by assembly.
+
+        For assembly `i`, `assembly_nodes[node_offsets[i]:node_offsets[i + 1]]`
+        contains its node indices in ascending order.
+        """
         ...
     @property
     def node_offsets(self) -> NDArray[np.uintp]:
-        """Cumulative offsets into `assembly_nodes` by assembly, including the final sentinel."""
-        ...
-    def save(self, path: str | PathLike[str]) -> None:
-        """Save a heap-backed graph as NPY files in an existing directory.
-        Existing graph files are overwritten.
-
-        Args:
-            path (str | PathLike[str]): Existing directory for the graph files.
-        """
-        ...
-    def validate(self, full: bool = False, n_cpu: int = 1) -> None:
-        """Validate graph storage, raising `ValueError` if a graph invariant violation is detected.
-
-        Basic validation checks array lengths and offset sentinels in constant time.
-
-        Full validation scans graph contents and checks basic cross-array consistency.
-
-        The graph's underlying storage must remain valid and unchanged during validation.
-
-        Args:
-            full (bool, optional): Scan graph contents in addition to the basic checks. [False]
-            n_cpu (int, optional): Number of worker threads to use. [1]
+        """Cumulative node membership offsets by assembly, ending at `len(assembly_nodes)`.
         """
         ...
     @staticmethod
-    def load(path: str | PathLike[str], full: bool = False, n_cpu: int = 1) -> Graph:
-        """Load a graph from a directory of NPY files using read-only memory mapping.
-        The mapped files must remain unchanged while the graph is in use.
+    def load(
+        path: str | PathLike[str],
+        full: bool = False,
+        n_cpu: int = 1,
+    ) -> Graph:
+        """Load a graph from NPY files using read-only memory mapping.
 
-        Runs basic graph validation by default and optionally runs full validation.
+        The mapped files must remain unchanged while the graph is in use.
+        Runs basic validation by default and optionally runs full validation.
 
         Args:
-            path (str | PathLike[str]): Directory containing the graph's NPY files.
-            full (bool, optional): Scan graph contents in addition to the basic checks. [False]
-            n_cpu (int, optional): Number of worker threads to use. [1]
+            path: Directory containing the graph's NPY files.
+            full: Enable full validation.
+            n_cpu: Maximum number of workers for full validation.
 
         Returns:
-            Graph: A memory-mapped graph whose arrays are read-only, zero-copy NumPy views.
+            A memory-mapped graph.
+        """
+        ...
+    def save(self, path: str | PathLike[str]) -> None:
+        """Save a heap-backed graph as NPY files in an existing directory.
+
+        Existing graph files are overwritten.
+
+        Args:
+            path: Existing output directory.
+        """
+        ...
+    def validate(self, full: bool = False, n_cpu: int = 1) -> None:
+        """Validate graph invariants.
+
+        Basic validation checks array lengths and boundary offsets in constant time.
+        Full validation additionally scans array contents and cross-array consistency.
+
+        Args:
+            full: Enable full validation.
+            n_cpu: Maximum number of workers for full validation.
+
+        Raises:
+            ValueError: If a checked invariant is violated.
         """
         ...
 
