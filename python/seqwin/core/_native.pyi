@@ -68,7 +68,7 @@ class Graph:
     Each node represents a unique minimizer hash. Edges connect consecutive minimizers within
     a FASTA record and are weighted by the number of assemblies containing the adjacency.
 
-    Graph arrays are exposed as read-only NumPy views.
+    Graph arrays are read-only, zero-copy NumPy views that keep the underlying graph storage alive.
 
     Examples:
     ```python
@@ -121,9 +121,11 @@ class Graph:
     def edges(self) -> NDArray[np.void]:
         """Edges sorted by descending weight, then ascending endpoint indices.
 
+        Endpoints are stored in canonical order (`first <= second`).
+
         Fields:
-            first (uintp): Index of the smaller endpoint.
-            second (uintp): Index of the larger endpoint.
+            first (uintp): First endpoint node index.
+            second (uintp): Second endpoint node index.
             weight (uintp): Number of assemblies where the endpoints are adjacent.
         """
         ...
@@ -152,7 +154,7 @@ class Graph:
     ) -> Graph:
         """Load a graph from NPY files using read-only memory mapping.
 
-        The mapped files must remain unchanged while the graph is in use.
+        The mapped files must remain unchanged while the graph or any of its array views are in use.
         Runs basic validation by default and optionally runs full validation.
 
         Args:
@@ -177,7 +179,7 @@ class Graph:
         """Validate graph invariants.
 
         Basic validation checks array lengths and boundary offsets in constant time.
-        Full validation additionally scans array contents and cross-array consistency.
+        Full validation additionally checks array contents and selected cross-array invariants.
 
         Args:
             full: Enable full validation.

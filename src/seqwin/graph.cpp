@@ -64,7 +64,10 @@ void Graph::validate(
     bool full,
     std::size_t n_cpu
 ) const {
-    internal::validate_graph(view(), full, n_cpu);
+    if (!storage_) {
+        throw std::invalid_argument("Cannot validate a moved-from graph");
+    }
+    internal::validate_graph(storage_->view(), full, n_cpu);
 }
 
 } // namespace seqwin

@@ -39,7 +39,7 @@ void validate_basic(const GraphView& graph) {
         throw Err("Graph array 'offsets' length must equal n_nodes + 1");
     }
     if (nodes.offsets.back() != nodes.kmers.size()) {
-        throw Err("Graph array 'offsets' must end at len(kmers)");
+        throw Err("Graph array 'offsets' must end at the number of k-mer occurrences");
     }
     validate_offset_start(graph.record_offsets, "record_offsets");
     validate_offset_start(graph.node_offsets, "node_offsets");
@@ -47,7 +47,7 @@ void validate_basic(const GraphView& graph) {
         throw Err("Graph arrays 'node_offsets' and 'record_offsets' must have equal lengths");
     }
     if (graph.node_offsets.back() != graph.assembly_nodes.size()) {
-        throw Err("Graph array 'node_offsets' must end at len(assembly_nodes)");
+        throw Err("Graph array 'node_offsets' must end at the number of assembly memberships");
     }
     if (graph.node_offsets.size() - 1 > std::numeric_limits<std::uint32_t>::max()) {
         throw Err("Number of graph assemblies exceeds uint32 range");
@@ -83,7 +83,7 @@ void validate_nodes(
     const auto& nodes = graph.nodes;
     const auto n_records = graph.record_offsets.back();
     const auto n_memberships = graph.assembly_nodes.size();
-    const char* sum_error = "Sum of node prevalences must equal len(assembly_nodes)";
+    const char* sum_error = "Sum of node prevalences must equal the number of assembly memberships";
     std::vector<std::size_t> sums(std::min(pool.size(), nodes.size()), 0);
 
     pool.parallel_for_chunks(nodes.size(), [&](
@@ -111,7 +111,7 @@ void validate_nodes(
             for (std::size_t j = begin; j < end; ++j) {
                 const auto& kmer = nodes.kmers[j];
                 if (kmer.record_idx >= n_records) {
-                    throw Err("K-mer record_idx is outside 'record_offsets'");
+                    throw Err("K-mer record_idx is outside the global FASTA record range");
                 }
                 if (j > begin) {
                     const auto& prev = nodes.kmers[j - 1];

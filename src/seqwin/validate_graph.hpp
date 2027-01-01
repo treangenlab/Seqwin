@@ -16,16 +16,16 @@ namespace seqwin::internal {
  * @li Assembly count within the uint32 range.
  *
  * Full validation additionally checks:
- * @li Strictly increasing node offsets and nondecreasing assembly offsets.
+ * @li Strictly increasing `nodes.offsets` and nondecreasing `record_offsets` and `node_offsets`.
  * @li Strictly increasing node hashes.
- * @li Valid k-mer record indices and ordering within each node.
+ * @li Valid `Kmer::record_idx` values and nondecreasing `(record_idx, pos)` within each node.
  * @li Positive node prevalences bounded by assembly and occurrence counts.
  * @li Equality between the prevalence sum and assembly membership count.
  * @li Valid and strictly increasing node indices within each assembly.
  * @li Absence of node memberships in assemblies without FASTA records.
  * @li Valid, canonically ordered edge endpoints.
  * @li Positive edge weights bounded by assembly count and endpoint prevalences.
- * @li Descending edge weights and ascending endpoint pairs within each weight.
+ * @li Nonincreasing edge weights and strictly increasing endpoint pairs within each weight.
  *
  * Full validation does not verify:
  * @li Exact correspondence between k-mer occurrences, node prevalences,

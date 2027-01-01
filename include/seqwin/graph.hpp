@@ -25,11 +25,13 @@ struct Kmer {
 
 /**
  * @brief Weighted, undirected edge between two graph nodes.
+ *
+ * Endpoints are stored in canonical order (`first <= second`).
  */
 struct Edge {
-    /** Index of the smaller endpoint. */
+    /** First endpoint node index. */
     std::size_t first;
-    /** Index of the larger endpoint. */
+    /** Second endpoint node index. */
     std::size_t second;
     /** Number of assemblies where the endpoints are adjacent. */
     std::size_t weight;
@@ -154,11 +156,11 @@ public:
      * @brief Validate graph invariants.
      *
      * Basic validation checks array lengths and boundary offsets in constant time.
-     * Full validation additionally scans array contents and cross-array consistency.
+     * Full validation additionally checks array contents and selected cross-array invariants.
      *
      * @param full Enable full validation.
      * @param n_cpu Maximum number of workers for full validation.
-     * @throws std::invalid_argument If a checked invariant is violated.
+     * @throws std::invalid_argument If a checked invariant is violated or the graph is moved-from.
      */
     void validate(bool full = false, std::size_t n_cpu = 1) const;
 

@@ -172,7 +172,7 @@ Array<std::uint32_t> merge_record_offsets(
 
         const auto base = total_records;
         if (offsets.back() > std::numeric_limits<std::uint32_t>::max() - total_records) {
-            throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
+            throw std::overflow_error("Total number of FASTA records exceeds uint32 range");
         }
         total_records += offsets.back();
 

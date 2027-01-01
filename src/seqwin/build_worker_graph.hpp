@@ -146,10 +146,10 @@ void traverse_assemblies(
         const auto& path = assembly_paths[assembly_idx];
         utils::stream_fasta(path, [&](const utils::FastaRecord& record) {
             if (record_idx == std::numeric_limits<std::uint32_t>::max()) {
-                throw std::runtime_error("Total number of FASTA records exceeds uint32 range");
+                throw std::overflow_error("Total number of FASTA records exceeds uint32 range");
             }
             if (record.sequence.size() > std::numeric_limits<std::uint32_t>::max()) {
-                throw std::runtime_error(
+                throw std::overflow_error(
                     "Sequence length exceeds uint32 range for record " +
                     record.id + " in assembly " + path
                 );

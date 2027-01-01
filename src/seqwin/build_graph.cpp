@@ -66,7 +66,8 @@ Array<Kmer> recompute_kmers(
                         auto it = hash_to_cursor.find(m.hash);
                         if (it == hash_to_cursor.end()) {
                             throw std::runtime_error(
-                                "Low-memory k-mer recomputation found an unknown k-mer hash"
+                                "Low-memory k-mer recomputation found an unknown k-mer hash in " +
+                                assembly_paths[assembly_idx]
                             );
                         }
                         kmers[it->second++] = Kmer{m.pos, record_idx};
@@ -199,7 +200,7 @@ GraphHeap build_graph(
         throw std::invalid_argument("windowsize must be greater than zero");
     }
     if (assembly_paths.size() > std::numeric_limits<std::uint32_t>::max()) {
-        throw std::runtime_error("Number of input assemblies exceeds uint32 range");
+        throw std::overflow_error("Number of input assemblies exceeds uint32 range");
     }
 
     const auto n_assemblies = assembly_paths.size();
@@ -208,7 +209,10 @@ GraphHeap build_graph(
         std::max<std::size_t>(1, n_assemblies)
     );
     if (n_workers > max_workers) {
-        throw std::runtime_error("Number of workers exceeds worker-node range");
+        throw std::overflow_error(
+            "Number of workers exceeds the supported maximum of " +
+            std::to_string(max_workers)
+        );
     }
     utils::ThreadPool pool(n_workers);
     logger::info("Building minimizer graph from {:L} assemblies...", n_assemblies);
