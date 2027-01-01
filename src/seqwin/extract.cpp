@@ -418,8 +418,11 @@ void fetch_signature_sequences(
         } catch (const std::ios_base::failure& error) {
             const int error_number = errno;
             const auto& code = error.code();
-            // A generic stream failure carries no underlying filesystem error code
-            if (code && code != std::make_error_code(std::io_errc::stream)) {
+            if (
+                code &&
+                (code.category() == std::generic_category() ||
+                 code.category() == std::system_category())
+            ) {
                 throw std::filesystem::filesystem_error(message, path, code);
             }
             errors::throw_file_error(message, path, error_number);

@@ -11,9 +11,7 @@ namespace seqwin {
 /**
  * @brief Move-only, fixed-size owning array with contiguous storage.
  *
- * Elements are default-initialized for overwrite, avoiding unnecessary
- * value-initialization. Elements or members with indeterminate values must be
- * assigned before being read.
+ * @tparam T Element type.
  */
 template <typename T>
 class Array {
@@ -22,11 +20,24 @@ public:
 
     Array() noexcept = default;
 
+    /**
+     * @brief Default-initialize elements for overwrite.
+     *
+     * Assign any indeterminate element or member values before reading them.
+     *
+     * @param size Number of elements.
+     */
     explicit Array(std::size_t size)
         : size_(size)
         , data_(size == 0 ? nullptr : std::make_unique_for_overwrite<T[]>(size))
     {}
 
+    /**
+     * @brief Default-initialize the elements, then assign `value` to each one.
+     *
+     * @param size Number of elements.
+     * @param value Value to assign to every element.
+     */
     Array(std::size_t size, const T& value)
         : Array(size)
     {

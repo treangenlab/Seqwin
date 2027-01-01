@@ -27,12 +27,16 @@ struct Minimizer {
  * and compute the second hash only when emitting a minimizer.
  *
  * Reuse the internal buffers across sequences.
- *
- * @pre `k` and `w` are positive, `k` fits in `std::uint16_t`, and sequence lengths
- * fit in `std::uint32_t`.
  */
 class MinimizerGenerator {
 public:
+    /**
+     * @brief Set the sketch parameters.
+     *
+     * @param k K-mer length.
+     * @param w Number of valid k-mers per window.
+     * @pre `k` and `w` are positive and `k` fits in `std::uint16_t`.
+     */
     MinimizerGenerator(std::size_t k, std::size_t w) noexcept
         : k_(static_cast<std::uint16_t>(k))
         , w_(w)
@@ -44,6 +48,7 @@ public:
      *
      * @param sequence Input sequence.
      * @param emit Callback receiving the output hash and 0-based sequence position.
+     * @pre The sequence length fits in `std::uint32_t`.
      */
     template <typename Emit>
     void for_each(
@@ -115,6 +120,7 @@ public:
      *
      * @param sequence Input sequence.
      * @param emit Callback receiving a view of the minimizer batch.
+     * @pre `sequence` meets the length requirement of `for_each()`.
      */
     template <typename Emit>
     void for_each_batch(

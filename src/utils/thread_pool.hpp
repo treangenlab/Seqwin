@@ -16,11 +16,10 @@
 namespace seqwin::utils {
 
 /**
- * @brief Simple fixed-size worker pool for parallel item and range processing.
+ * @brief Fixed-size worker pool for parallel item and range processing.
  *
- * A pool with `size() == 1` executes callbacks synchronously on the thread
- * calling `parallel_for()` or `parallel_for_chunks()`, without starting a worker
- * thread. Larger pools execute callbacks on worker threads.
+ * A pool with `size() == 1` runs callbacks on the calling thread. Larger pools
+ * reuse their worker threads across submissions and join them on destruction.
  *
  * Both methods borrow the supplied callable until all callbacks have finished.
  * With multiple workers, the callable must support concurrent invocation.
@@ -30,6 +29,15 @@ namespace seqwin::utils {
  */
 class ThreadPool {
 public:
+    /**
+     * @brief Set the pool size and start worker threads for parallel execution.
+     *
+     * A pool of size one starts no threads. If startup fails, any threads already
+     * started are stopped and joined before the exception propagates.
+     *
+     * @param n_workers Requested pool size. Zero is treated as one.
+     * @throws std::system_error If a worker thread cannot be started.
+     */
     explicit ThreadPool(std::size_t n_workers)
         : n_workers_(std::max<std::size_t>(1, n_workers))
     {

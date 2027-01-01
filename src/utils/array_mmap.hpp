@@ -13,18 +13,23 @@
 namespace seqwin::utils {
 
 /**
- * @brief Move-only owner of a read-only, memory-mapped NPY array.
+ * @brief Move-only owner of a read-only NPY file mapping.
+ *
+ * `view()` borrows the typed payload directly.
+ *
+ * @tparam T Trivially copyable element type with a supported `npy::Dtype<T>`.
  */
 template <typename T>
 class ArrayMmap {
 public:
     /**
-     * @brief Map and validate an NPY array.
+     * @brief Map and validate an NPY file.
      *
      * The file must contain a canonical NPY 1.0 array with the dtype expected
      * for `T`. Its contents must remain unchanged while the mapping is in use.
      *
      * @param path Path to the NPY file.
+     * @pre The file remains unchanged while the mapping is in use.
      * @throws std::filesystem::filesystem_error If the file cannot be mapped.
      * @throws std::invalid_argument If the NPY data or payload alignment is invalid.
      */

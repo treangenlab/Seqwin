@@ -167,13 +167,12 @@ void read_plain_fasta(
     if (status == Z_MEM_ERROR) {
         throw std::bad_alloc();
     }
+    if (status == Z_ERRNO) {
+        errors::throw_file_error(operation, path, error_number);
+    }
 
     const std::string detail = " (zlib " + std::to_string(status) + "): " +
         (description && *description ? description : "unknown error");
-    if (status == Z_ERRNO) {
-        const std::string message = operation + detail;
-        errors::throw_file_error(message.c_str(), path, error_number);
-    }
     const std::string message = std::string(operation) + " for " + path + detail;
     // The gzip read and close APIs use Z_BUF_ERROR for incomplete streams
     if (status == Z_DATA_ERROR || status == Z_BUF_ERROR) {
