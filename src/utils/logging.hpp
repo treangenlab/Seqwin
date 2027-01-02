@@ -22,7 +22,7 @@ enum class Level {
 /**
  * @brief Configure console logging and optional append-mode file logging.
  *
- * @param file Path to the log file, or std::nullopt for console-only logging.
+ * @param file Path to the log file, or `std::nullopt` for console-only logging.
  * @param level Minimum logging level.
  * @throws std::filesystem::filesystem_error If the log file cannot be opened.
  */
@@ -33,11 +33,19 @@ void configure(
 
 /**
  * @brief Check whether the logging level meets the current threshold.
+ *
+ * @param level Level to test.
+ * @return `true` if `level` is at or above the threshold at the time of the check.
  */
 bool enabled(Level level) noexcept;
 
 /**
- * @brief Write a message at the given level without formatting it.
+ * @brief Write a literal message if its level meets the current threshold.
+ *
+ * Prefixes the message with the local timestamp and level name, and appends a newline.
+ *
+ * @param level Level of the message.
+ * @param message Text to log as supplied.
  */
 void write(
     Level level,
@@ -61,6 +69,11 @@ void vlog(
  * @brief Log a message with a compile-time-checked format string.
  *
  * Use `{:L}` to group integer digits with commas.
+ *
+ * @param level Level of the message.
+ * @param format Format string checked against the types of `args`.
+ * @param args Values to format.
+ * @throws std::format_error If formatting fails.
  */
 template <typename... Args>
 void log(

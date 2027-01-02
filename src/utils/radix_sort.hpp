@@ -15,6 +15,11 @@
 
 namespace seqwin::utils {
 
+/**
+ * @brief Unsigned integral key constraint for radix sorting.
+ *
+ * @tparam T Type to test against the key constraint.
+ */
 template <typename T>
 concept RadixKey = std::unsigned_integral<T> &&
                    !std::same_as<T, bool> &&
@@ -159,8 +164,6 @@ void lsd_radix_sort(
 
 /**
  * @brief Stable parallel LSD radix sort over an unsigned integral key in ascending order.
- *
- * @tparam RadixBits Number of key bits per pass, from 1 to 16 (default 16).
  */
 template <std::size_t RadixBits = 16, typename Container, typename KeyFn>
 void lsd_radix_sort(
@@ -173,8 +176,6 @@ void lsd_radix_sort(
 
 /**
  * @brief Stable serial LSD radix sort over an unsigned integral key in ascending order.
- *
- * @tparam RadixBits Number of key bits per pass, from 1 to 16 (default 16).
  */
 template <std::size_t RadixBits = 16, typename Container, typename KeyFn>
 void lsd_radix_sort(

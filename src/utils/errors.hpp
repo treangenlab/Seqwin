@@ -6,9 +6,14 @@
 namespace seqwin::errors {
 
 /**
- * @brief Report a file operation failure with its path and captured errno.
+ * @brief Report a file operation failure with its path and captured `errno`.
  *
  * Use the generic I/O error when the operation did not provide an errno value.
+ *
+ * @param message Null-terminated description of the failed operation.
+ * @param path Path involved in the operation.
+ * @param error_number Captured `errno`, or zero if the operation provided none.
+ * @throws std::filesystem::filesystem_error Always.
  */
 [[noreturn]] inline void throw_file_error(
     const char* message,

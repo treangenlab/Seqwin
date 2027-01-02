@@ -12,10 +12,12 @@
 namespace seqwin::utils {
 
 /**
- * @brief Output hash and 0-based sequence position of a minimizer.
+ * @brief A selected k-mer in a window.
  */
 struct Minimizer {
+    /** Output hash of the selected k-mer. */
     std::uint64_t hash;
+    /** Zero-based starting position of the k-mer in the input sequence. */
     std::uint32_t pos;
 };
 

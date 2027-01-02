@@ -82,9 +82,11 @@ public:
      * thread with chunk ID zero, and exceptions propagate directly. With more
      * workers, exceptions are captured and rethrown on the calling thread.
      *
-     * @tparam Fn Callable type.
+     * @tparam Fn Callable type invoked as an lvalue.
      * @param n_items Number of items in the range.
      * @param fn Function invoked once for each item.
+     * @throws std::bad_function_call If `fn` is a null function pointer and the
+     * range is non-empty.
      */
     template <typename Fn>
         requires (std::invocable<Fn&, std::size_t> ||
@@ -127,9 +129,11 @@ public:
      * zero on the calling thread, and exceptions propagate directly. With more
      * workers, exceptions are captured and rethrown on the calling thread.
      *
-     * @tparam Fn Callable type.
+     * @tparam Fn Callable type invoked as an lvalue.
      * @param n_items Number of items in the range.
      * @param fn Function invoked once for each non-empty chunk.
+     * @throws std::bad_function_call If `fn` is a null function pointer and the
+     * range is non-empty.
      */
     template <typename Fn>
         requires std::invocable<Fn&, std::size_t, std::size_t, std::size_t>

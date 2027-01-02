@@ -36,16 +36,20 @@ inline constexpr std::string_view shape_suffix = ",), }";
 } // namespace detail
 
 /**
- * @brief Element count and file-relative payload offset of a validated NPY array.
+ * @brief Metadata of a validated NPY array.
  */
 struct Header {
+    /** Element count from the one-dimensional shape. */
     std::size_t count;
+    /** Byte offset from the start of the file to the payload. */
     std::size_t payload_offset;
 };
 
 /**
  * @brief NPY dtype descriptor for the native representation of `T`.
  * Specializations must provide a `descr` literal that matches the element's byte layout.
+ *
+ * @tparam T Element type represented by the descriptor.
  */
 template <typename T>
 struct Dtype {
@@ -56,12 +60,17 @@ struct Dtype {
         "Unsupported NPY element type"
     );
 
+    /** Python literal for the `descr` field, including quotes for scalar dtypes. */
     static constexpr std::string_view descr = sizeof(T) == 4 ? "'<u4'" : "'<u8'";
 };
 
 /**
  * @brief Validate a complete canonical NPY 1.0 file in memory and return its metadata.
- * @throws `std::invalid_argument` If the file format, dtype, or size is invalid.
+ *
+ * @tparam T Trivially copyable element type with a supported `Dtype<T>`.
+ * @param file Bytes of the complete NPY file, including its payload.
+ * @return Element count and byte offset of the payload.
+ * @throws std::invalid_argument If the file format, dtype, or size is invalid.
  */
 template <typename T>
 Header parse_header(std::span<const std::byte> file) {
@@ -139,8 +148,12 @@ Header parse_header(std::span<const std::byte> file) {
 
 /**
  * @brief Write a contiguous array as a canonical NPY 1.0 file.
- * @throws `std::length_error` If the header exceeds the NPY 1.0 size limit.
- * @throws `std::filesystem::filesystem_error` If the file cannot be opened, written, or closed.
+ *
+ * @tparam T Trivially copyable element type with a supported `Dtype<T>`.
+ * @param path Destination file path.
+ * @param values Elements to serialize in span order.
+ * @throws std::length_error If the header exceeds the NPY 1.0 size limit.
+ * @throws std::filesystem::filesystem_error If the file cannot be opened, written, or closed.
  */
 template <typename T>
 void write(

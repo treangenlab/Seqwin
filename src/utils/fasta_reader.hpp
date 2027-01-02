@@ -10,9 +10,9 @@ namespace seqwin::utils {
  * @brief A FASTA record.
  */
 struct FastaRecord {
-    /** FASTA record ID. */
+    /** Header text immediately after `>` up to the first whitespace. */
     std::string id;
-    /** FASTA record sequence. */
+    /** Sequence with whitespace removed and case preserved. */
     std::string sequence;
 };
 

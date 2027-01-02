@@ -15,8 +15,6 @@ namespace seqwin::utils {
 /**
  * @brief Move-only owner of a read-only NPY file mapping.
  *
- * `view()` borrows the typed payload directly.
- *
  * @tparam T Trivially copyable element type with a supported `npy::Dtype<T>`.
  */
 template <typename T>
@@ -57,6 +55,11 @@ public:
     ArrayMmap(ArrayMmap&&) noexcept = default;
     ArrayMmap& operator=(ArrayMmap&&) noexcept = default;
 
+    /**
+     * @brief Borrow the typed payload directly from the mapping.
+     *
+     * @return Read-only view of the mapped elements.
+     */
     ArrayView<T> view() const & noexcept {
         if (!mapping_.is_open() || header_.count == 0) {
             return {};
