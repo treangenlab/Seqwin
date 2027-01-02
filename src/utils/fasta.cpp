@@ -1,4 +1,4 @@
-#include "utils/fasta_reader.hpp"
+#include "utils/fasta.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +19,7 @@
 
 #include "utils/errors.hpp"
 
-namespace seqwin::utils {
+namespace seqwin::fasta {
 namespace {
 
 /** Size of each decompressed chunk read from zlib (256 KiB). */
@@ -40,13 +40,13 @@ bool is_ascii_whitespace_only(std::string_view text) {
 }
 
 template<typename NextLine>
-void read_fasta_core(
+void parse_records(
     const std::string& path,
-    const std::function<bool(FastaRecord&&)>& visit,
+    const std::function<bool(Record&&)>& visit,
     NextLine&& next_line
 ) {
     std::string_view line;
-    FastaRecord current;
+    Record current;
     bool have_current = false;
     std::size_t line_number = 0;
     std::size_t header_line = 0;
@@ -130,9 +130,9 @@ void read_fasta_core(
     }
 }
 
-void read_plain_fasta(
+void read_plain(
     const std::string& path,
-    const std::function<bool(FastaRecord&&)>& visit
+    const std::function<bool(Record&&)>& visit
 ) {
     std::ifstream in;
     errno = 0;
@@ -143,7 +143,7 @@ void read_plain_fasta(
     }
 
     std::string line_storage;
-    read_fasta_core(path, visit, [&](std::string_view& line) -> bool {
+    parse_records(path, visit, [&](std::string_view& line) -> bool {
         errno = 0;
         if (!std::getline(in, line_storage)) {
             const int error_number = errno;
@@ -181,9 +181,9 @@ void read_plain_fasta(
     throw std::runtime_error(message);
 }
 
-void read_gz_fasta(
+void read_gzip(
     const std::string& path,
-    const std::function<bool(FastaRecord&&)>& visit
+    const std::function<bool(Record&&)>& visit
 ) {
     errno = 0;
     gzFile raw_gz = gzopen(path.c_str(), "rbG");
@@ -230,7 +230,7 @@ void read_gz_fasta(
         carry.append(buf.data(), static_cast<std::size_t>(bytes));
     };
 
-    read_fasta_core(path, visit, [&](std::string_view& line) -> bool {
+    parse_records(path, visit, [&](std::string_view& line) -> bool {
         for (;;) {
             if (line_start > gz_read_buf_size && line_start >= carry.size() / 2) {
                 carry.erase(0, line_start);
@@ -280,7 +280,7 @@ void read_gz_fasta(
     }
 }
 
-bool is_gzip_fasta(std::string_view path) {
+bool has_gzip_suffix(std::string_view path) {
     constexpr std::string_view suffix = ".gz";
     return path.size() >= suffix.size() && std::equal(
         suffix.rbegin(), suffix.rend(), path.rbegin(),
@@ -292,24 +292,24 @@ bool is_gzip_fasta(std::string_view path) {
 
 } // namespace
 
-void stream_fasta(
+void stream(
     const std::string& path,
-    const std::function<bool(FastaRecord&&)>& visit
+    const std::function<bool(Record&&)>& visit
 ) {
-    if (is_gzip_fasta(path)) {
-        read_gz_fasta(path, visit);
+    if (has_gzip_suffix(path)) {
+        read_gzip(path, visit);
     } else {
-        read_plain_fasta(path, visit);
+        read_plain(path, visit);
     }
 }
 
-std::vector<FastaRecord> read_fasta(const std::string& path) {
-    std::vector<FastaRecord> records;
-    stream_fasta(path, [&](FastaRecord&& record) {
+std::vector<Record> read(const std::string& path) {
+    std::vector<Record> records;
+    stream(path, [&](Record&& record) {
         records.push_back(std::move(record));
         return true;
     });
     return records;
 }
 
-} // namespace seqwin::utils
+} // namespace seqwin::fasta

@@ -58,8 +58,8 @@ add_library(seqwin_core STATIC
     src/seqwin/extract.cpp
     src/seqwin/query_internals.cpp
     src/seqwin/query.cpp
-    src/utils/fasta_reader.cpp
-    src/utils/logging.cpp
+    src/utils/fasta.cpp
+    src/utils/logger.cpp
     vendor/nthash/src/kmer.cpp
 )
 add_library(seqwin::core ALIAS seqwin_core)

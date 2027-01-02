@@ -9,11 +9,11 @@
 
 #include "seqwin/array.hpp"
 #include "utils/radix_sort.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::test {
 
 using utils::lsd_radix_sort;
-using utils::ThreadPool;
 
 TEST_CASE("Radix sort orders unsigned keys across widths and directions", "[radix_sort]") {
     SECTION("Serial byte keys") {
@@ -24,7 +24,7 @@ TEST_CASE("Radix sort orders unsigned keys across widths and directions", "[radi
         CHECK(keys == expected);
     }
     SECTION("Parallel 64-bit keys with a partial top digit") {
-        ThreadPool pool(3);
+        threading::Pool pool(3);
         const std::uint64_t high = std::uint64_t{1} << 63;
         std::vector<std::uint64_t> keys{
             high + 1, 2048, high, 0, std::numeric_limits<std::uint64_t>::max(),
@@ -43,7 +43,7 @@ TEST_CASE("Equal radix keys keep their original order across worker chunks", "[r
         std::size_t index;
         bool operator==(const Record&) const = default;
     };
-    ThreadPool pool(3);
+    threading::Pool pool(3);
     for (bool ascending : {true, false}) {
         CAPTURE(ascending);
         std::vector<Record> records;
@@ -60,7 +60,7 @@ TEST_CASE("Equal radix keys keep their original order across worker chunks", "[r
 }
 
 TEST_CASE("Radix sort handles trivial inputs and skips uniform digits", "[radix_sort]") {
-    ThreadPool pool(3);
+    threading::Pool pool(3);
     const auto check = [&](std::vector<std::uint32_t> expected) {
         Array<std::uint32_t> keys(expected.size());
         std::ranges::copy(expected, keys.begin());

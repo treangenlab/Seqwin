@@ -24,10 +24,10 @@
 
 #include "seqwin/array.hpp"
 #include "utils/errors.hpp"
-#include "utils/fasta_reader.hpp"
-#include "utils/logging.hpp"
+#include "utils/fasta.hpp"
+#include "utils/logger.hpp"
 #include "utils/radix_sort.hpp"
-#include "utils/thread_pool.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -332,7 +332,7 @@ void fetch_signature_sequences(
     const std::string& fasta_path,
     const std::string& csv_path,
     std::size_t total_tar,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     struct RequestGroup {
         std::size_t assembly_idx;
@@ -361,7 +361,7 @@ void fetch_signature_sequences(
     logger::info(
         "- Fetching signature sequences ({:L} assemblies to be loaded)...", groups.size()
     );
-    Array<utils::FastaRecord> fasta_records(signatures.size());
+    Array<fasta::Record> fasta_records(signatures.size());
     pool.parallel_for(groups.size(), [&](std::size_t group_idx) {
         auto& group = groups[group_idx];
         auto next = group.signature_indices.begin();
@@ -371,8 +371,8 @@ void fetch_signature_sequences(
         });
 
         std::size_t record_idx = 0;
-        utils::stream_fasta(assembly_paths[group.assembly_idx], [&](
-            const utils::FastaRecord& record
+        fasta::stream(assembly_paths[group.assembly_idx], [&](
+            const fasta::Record& record
         ) {
             while (next != end && signatures[*next].record_idx == record_idx) {
                 const auto signature_idx = *next;
@@ -486,7 +486,7 @@ std::vector<Signature> extract_signatures(
     double consec_kmer_mul,
     const std::optional<std::string>& fasta_path,
     const std::optional<std::string>& csv_path,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     if (subgraphs.empty()) {
         return {};

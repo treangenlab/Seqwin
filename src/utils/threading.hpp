@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace seqwin::utils {
+namespace seqwin::threading {
 
 /**
  * @brief Fixed-size worker pool for parallel item and range processing.
@@ -27,7 +27,7 @@ namespace seqwin::utils {
  * Calls that submit work to the same pool must not overlap, and callbacks must
  * not recursively submit work to the same pool.
  */
-class ThreadPool {
+class Pool {
 public:
     /**
      * @brief Set the pool size and start worker threads for parallel execution.
@@ -38,7 +38,7 @@ public:
      * @param n_workers Requested pool size. Zero is treated as one.
      * @throws std::system_error If a worker thread cannot be started.
      */
-    explicit ThreadPool(std::size_t n_workers)
+    explicit Pool(std::size_t n_workers)
         : n_workers_(std::max<std::size_t>(1, n_workers))
     {
         if (n_workers_ == 1) {
@@ -57,14 +57,14 @@ public:
         }
     }
 
-    ~ThreadPool() {
+    ~Pool() {
         if (n_workers_ > 1) {
             stop_workers();
         }
     }
 
-    ThreadPool(const ThreadPool&) = delete;
-    ThreadPool& operator=(const ThreadPool&) = delete;
+    Pool(const Pool&) = delete;
+    Pool& operator=(const Pool&) = delete;
 
     std::size_t size() const noexcept { return n_workers_; }
 
@@ -258,4 +258,4 @@ private:
     bool stopping_ = false;
 };
 
-} // namespace seqwin::utils
+} // namespace seqwin::threading

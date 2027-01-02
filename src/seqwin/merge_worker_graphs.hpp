@@ -10,7 +10,7 @@
 #include "seqwin/array.hpp"
 #include "seqwin/build_worker_graph.hpp"
 #include "seqwin/graph_storage.hpp"
-#include "utils/thread_pool.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::internal {
 
@@ -53,7 +53,7 @@ KmerMaps merge_worker_graphs(
     Array<WorkerGraph>& graphs,
     std::size_t n_assemblies,
     GraphHeap& graph,
-    utils::ThreadPool& pool,
+    threading::Pool& pool,
     bool low_memory
 );
 

@@ -14,7 +14,7 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
-#include "utils/fasta_reader.hpp"
+#include "utils/fasta.hpp"
 #include "utils/minimizer.hpp"
 
 namespace seqwin::internal {
@@ -140,11 +140,11 @@ void traverse_assemblies(
     VisitRecord&& visit_record,
     FinishAssembly&& finish_assembly
 ) {
-    utils::MinimizerGenerator generator(kmerlen, windowsize);
+    minimizer::Generator generator(kmerlen, windowsize);
     std::uint32_t record_idx = record_start;
     for (std::size_t assembly_idx = assembly_start; assembly_idx < assembly_stop; ++assembly_idx) {
         const auto& path = assembly_paths[assembly_idx];
-        utils::stream_fasta(path, [&](const utils::FastaRecord& record) {
+        fasta::stream(path, [&](const fasta::Record& record) {
             if (record_idx == std::numeric_limits<std::uint32_t>::max()) {
                 throw std::overflow_error("Total number of FASTA records exceeds uint32 range");
             }

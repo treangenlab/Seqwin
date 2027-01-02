@@ -4,12 +4,12 @@
 #include <string>
 #include <vector>
 
-namespace seqwin::utils {
+namespace seqwin::fasta {
 
 /**
  * @brief A FASTA record.
  */
-struct FastaRecord {
+struct Record {
     /** Header text immediately after `>` up to the first whitespace. */
     std::string id;
     /** Sequence with whitespace removed and case preserved. */
@@ -30,9 +30,9 @@ struct FastaRecord {
  * @throws std::bad_alloc If zlib reports a memory allocation failure.
  * @throws std::filesystem::filesystem_error If a file operation fails.
  */
-void stream_fasta(
+void stream(
     const std::string& path,
-    const std::function<bool(FastaRecord&&)>& visit
+    const std::function<bool(Record&&)>& visit
 );
 
 /**
@@ -45,6 +45,6 @@ void stream_fasta(
  * @throws std::bad_alloc If zlib reports a memory allocation failure.
  * @throws std::filesystem::filesystem_error If a file operation fails.
  */
-std::vector<FastaRecord> read_fasta(const std::string& path);
+std::vector<Record> read(const std::string& path);
 
-} // namespace seqwin::utils
+} // namespace seqwin::fasta

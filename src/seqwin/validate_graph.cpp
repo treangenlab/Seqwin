@@ -9,7 +9,7 @@
 #include <tuple>
 #include <vector>
 
-#include "utils/thread_pool.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -57,7 +57,7 @@ void validate_basic(const GraphView& graph) {
 void validate_offsets(
     const GraphView& graph,
     std::size_t n_assemblies,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     const auto offsets = graph.nodes.offsets;
     pool.parallel_for(graph.nodes.size(), [&](std::size_t i) {
@@ -78,7 +78,7 @@ void validate_offsets(
 void validate_nodes(
     const GraphView& graph,
     std::size_t n_assemblies,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     const auto& nodes = graph.nodes;
     const auto n_records = graph.record_offsets.back();
@@ -142,7 +142,7 @@ void validate_nodes(
 void validate_assembly_nodes(
     const GraphView& graph,
     std::size_t n_assemblies,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     pool.parallel_for(n_assemblies, [&](std::size_t i) {
         const auto begin = graph.node_offsets[i];
@@ -165,7 +165,7 @@ void validate_assembly_nodes(
 void validate_edges(
     const GraphView& graph,
     std::size_t n_assemblies,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     const auto& nodes = graph.nodes;
     pool.parallel_for(graph.edges.size(), [&](std::size_t i) {
@@ -213,7 +213,7 @@ void validate_graph(
     }
     const auto n_assemblies = graph.record_offsets.size() - 1;
     const auto max_work_items = std::max({graph.nodes.size(), n_assemblies, graph.edges.size()});
-    utils::ThreadPool pool(std::min(n_cpu, max_work_items));
+    threading::Pool pool(std::min(n_cpu, max_work_items));
     validate_offsets(graph, n_assemblies, pool);
     validate_nodes(graph, n_assemblies, pool);
     validate_assembly_nodes(graph, n_assemblies, pool);

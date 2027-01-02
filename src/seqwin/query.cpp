@@ -12,8 +12,8 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/query_internals.hpp"
-#include "utils/logging.hpp"
-#include "utils/thread_pool.hpp"
+#include "utils/logger.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin {
 namespace {
@@ -141,7 +141,7 @@ QueryResults query(
         config,
         results
     );
-    utils::ThreadPool pool(config.n_cpu);
+    threading::Pool pool(config.n_cpu);
 
     logger::info("- Calculating target prevalence of graph nodes...");
     auto target_prevalences = internal::calculate_target_prevalences(

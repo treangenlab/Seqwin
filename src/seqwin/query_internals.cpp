@@ -13,9 +13,9 @@
 
 #include "seqwin/array.hpp"
 #include "seqwin/query.hpp"
-#include "utils/logging.hpp"
+#include "utils/logger.hpp"
 #include "utils/radix_sort.hpp"
-#include "utils/thread_pool.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -33,7 +33,7 @@ TargetPrevalences build_target_prevalences(
     ArrayView<std::size_t> node_offsets,
     ArrayView<bool> is_targets,
     bool count_targets,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     // Group consecutive assemblies in the selected group into index ranges
     std::vector<IndexRange<std::uint32_t>> group_ranges;
@@ -82,7 +82,7 @@ TargetPrevalences calculate_target_prevalences(
     ArrayView<bool> is_targets,
     std::size_t total_tar,
     std::size_t total_neg,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     // The smaller assembly group is counted using the narrowest safe counter type
     const bool count_targets = total_tar <= total_neg;
@@ -112,7 +112,7 @@ GraphTopology prune_graph(
     double tar_weight,
     std::optional<std::size_t> n_tar_th,
     QueryResults& results,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     // One endpoint occurrence of a retained edge
     // Used for building the CSR adjacency lists (offsets and neighbors)

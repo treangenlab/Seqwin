@@ -13,9 +13,9 @@
 #include "seqwin/build_worker_graph.hpp"
 #include "seqwin/graph.hpp"
 #include "seqwin/merge_worker_graphs.hpp"
-#include "utils/logging.hpp"
+#include "utils/logger.hpp"
 #include "utils/minimizer.hpp"
-#include "utils/thread_pool.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -33,7 +33,7 @@ Array<Kmer> recompute_kmers(
     KmerMaps kmer_maps,
     const Array<WorkerGraph>& graphs,
     const GraphHeap& graph,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     if (kmer_maps.size() != graphs.size()) {
         throw std::logic_error("Low-memory k-mer map count does not match worker graph count");
@@ -53,7 +53,7 @@ Array<Kmer> recompute_kmers(
             [&](std::size_t assembly_idx,
                 std::uint32_t record_idx,
                 const std::string& sequence,
-                utils::MinimizerGenerator& generator
+                minimizer::Generator& generator
             ) {
                 if (record_idx >= graph.record_offsets[assembly_idx + 1]) {
                     throw std::runtime_error(
@@ -61,7 +61,7 @@ Array<Kmer> recompute_kmers(
                         assembly_paths[assembly_idx]
                     );
                 }
-                generator.for_each_batch(sequence, [&](ArrayView<utils::Minimizer> batch) {
+                generator.for_each_batch(sequence, [&](ArrayView<minimizer::Occurrence> batch) {
                     for (const auto& m : batch) {
                         auto it = hash_to_cursor.find(m.hash);
                         if (it == hash_to_cursor.end()) {
@@ -98,7 +98,7 @@ Array<Kmer> recompute_kmers(
  */
 void build_assembly_nodes(
     GraphHeap& graph,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     if (graph.record_offsets.empty()) {
         throw std::logic_error("Graph record offsets must not be empty");
@@ -214,7 +214,7 @@ GraphHeap build_graph(
             std::to_string(max_workers)
         );
     }
-    utils::ThreadPool pool(n_workers);
+    threading::Pool pool(n_workers);
     logger::info("Building minimizer graph from {:L} assemblies...", n_assemblies);
     logger::info("- Parameters: k={:L}, w={:L}, workers={:L}", kmerlen, windowsize, n_workers);
     if (low_memory) {

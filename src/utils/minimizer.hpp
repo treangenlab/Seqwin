@@ -9,12 +9,12 @@
 
 #include "seqwin/array.hpp"
 
-namespace seqwin::utils {
+namespace seqwin::minimizer {
 
 /**
  * @brief A selected k-mer in a window.
  */
-struct Minimizer {
+struct Occurrence {
     /** Output hash of the selected k-mer. */
     std::uint64_t hash;
     /** Zero-based starting position of the k-mer in the input sequence. */
@@ -30,7 +30,7 @@ struct Minimizer {
  *
  * Reuse the internal buffers across sequences.
  */
-class MinimizerGenerator {
+class Generator {
 public:
     /**
      * @brief Set the sketch parameters.
@@ -39,7 +39,7 @@ public:
      * @param w Number of valid k-mers per window.
      * @pre `k` and `w` are positive and `k` fits in `std::uint16_t`.
      */
-    MinimizerGenerator(std::size_t k, std::size_t w) noexcept
+    Generator(std::size_t k, std::size_t w) noexcept
         : k_(static_cast<std::uint16_t>(k))
         , w_(w)
         , multiplier_(1ULL ^ (static_cast<std::uint64_t>(k) * 0x90b45d39fb6da1faULL))
@@ -130,12 +130,12 @@ public:
         Emit&& emit
     ) {
         if (batch_.empty()) {
-            batch_ = Array<Minimizer>(batch_capacity);
+            batch_ = Array<Occurrence>(batch_capacity);
         }
-        const ArrayView<Minimizer> batch = batch_;
+        const ArrayView<Occurrence> batch = batch_;
         std::size_t size = 0;
         for_each(sequence, [&](std::uint64_t hash, std::uint32_t pos) {
-            batch_[size++] = Minimizer{hash, pos};
+            batch_[size++] = Occurrence{hash, pos};
             if (size == batch_capacity) {
                 emit(batch.first(size));
                 size = 0;
@@ -169,7 +169,7 @@ private:
     std::size_t w_;
     std::uint64_t multiplier_;
     Array<Candidate> buffer_;
-    Array<Minimizer> batch_;
+    Array<Occurrence> batch_;
 };
 
-} // namespace seqwin::utils
+} // namespace seqwin::minimizer

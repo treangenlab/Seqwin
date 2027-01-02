@@ -12,7 +12,7 @@
 #include "seqwin/array.hpp"
 #include "seqwin/graph.hpp"
 #include "seqwin/query.hpp"
-#include "utils/thread_pool.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::internal {
 
@@ -141,7 +141,7 @@ TargetPrevalences calculate_target_prevalences(
     ArrayView<bool> is_targets,
     std::size_t total_tar,
     std::size_t total_neg,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 );
 
 /**
@@ -172,7 +172,7 @@ GraphTopology prune_graph(
     double tar_weight,
     std::optional<std::size_t> n_tar_th,
     QueryResults& results,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 );
 
 /**
@@ -216,7 +216,7 @@ std::vector<Signature> extract_signatures(
     double consec_kmer_mul,
     const std::optional<std::string>& fasta_path,
     const std::optional<std::string>& csv_path,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 );
 
 } // namespace seqwin::internal

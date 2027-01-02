@@ -12,9 +12,9 @@
 #include "seqwin/array.hpp"
 #include "seqwin/build_worker_graph.hpp"
 #include "seqwin/graph_storage.hpp"
-#include "utils/logging.hpp"
+#include "utils/logger.hpp"
 #include "utils/radix_sort.hpp"
-#include "utils/thread_pool.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::internal {
 namespace {
@@ -191,7 +191,7 @@ Array<std::uint32_t> merge_record_offsets(
 template <typename WorkerNodeT>
 std::pair<Array<WorkerNodeT>, Array<WorkerEdge>> materialize_worker_arrays(
     Array<WorkerGraph>& graphs,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     static constexpr bool low_memory = std::same_as<WorkerNodeT, WorkerNode>;
 
@@ -247,7 +247,7 @@ Array<NodeChunk> prepare_node_chunks(
     Array<WorkerNodeT>& worker_nodes,
     std::size_t n_workers,
     Array<std::uint64_t>& hashes,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     if (worker_nodes.empty()) {
         hashes.reset();
@@ -321,7 +321,7 @@ void merge_node_chunks(
     const Array<WorkerNodeT>& worker_nodes,
     const Array<NodeChunk>& chunks,
     Nodes& nodes,
-    utils::ThreadPool& pool,
+    threading::Pool& pool,
     VisitWorkerNode&& visit_worker_node
 ) {
     nodes.offsets = Array<std::size_t>(nodes.size() + 1);
@@ -360,7 +360,7 @@ KmerMaps merge_nodes(
     const Array<NodeChunk>& chunks,
     Array<WorkerGraph>& graphs,
     GraphHeap& graph,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     logger::debug("- Merging worker nodes and materializing k-mers...");
     auto& nodes = graph.nodes;
@@ -409,7 +409,7 @@ KmerMaps merge_nodes(
     Array<NodeChunk>& chunks,
     const Array<WorkerGraph>& graphs,
     GraphHeap& graph,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     logger::debug("- Merging worker nodes and constructing k-mer maps...");
     auto& nodes = graph.nodes;
@@ -472,7 +472,7 @@ KmerMaps merge_nodes(
 Array<Edge> merge_edges(
     Array<WorkerEdge>& worker_edges,
     const Array<std::uint64_t>& hashes,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     if (worker_edges.empty()) {
         return {};
@@ -599,7 +599,7 @@ template <typename WorkerNodeT>
 KmerMaps merge_worker_graphs_impl(
     Array<WorkerGraph>& graphs,
     GraphHeap& graph,
-    utils::ThreadPool& pool
+    threading::Pool& pool
 ) {
     logger::debug("- Materializing worker nodes and edges...");
     auto [worker_nodes, worker_edges] = materialize_worker_arrays<WorkerNodeT>(graphs, pool);
@@ -622,7 +622,7 @@ KmerMaps merge_worker_graphs(
     Array<WorkerGraph>& graphs,
     std::size_t n_assemblies,
     GraphHeap& graph,
-    utils::ThreadPool& pool,
+    threading::Pool& pool,
     bool low_memory
 ) {
     graph.record_offsets = merge_record_offsets(graphs, n_assemblies);

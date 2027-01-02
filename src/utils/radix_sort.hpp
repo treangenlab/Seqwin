@@ -11,19 +11,18 @@
 #include <utility>
 
 #include "seqwin/array.hpp"
-#include "utils/thread_pool.hpp"
+#include "utils/threading.hpp"
 
 namespace seqwin::utils {
 
-/**
- * @brief Unsigned integral key constraint for radix sorting.
- *
- * @tparam T Type to test against the key constraint.
- */
+namespace detail {
+
 template <typename T>
 concept RadixKey = std::unsigned_integral<T> &&
                    !std::same_as<T, bool> &&
                    std::numeric_limits<T>::digits <= 64;
+
+} // namespace detail
 
 /**
  * @brief Stable parallel LSD radix sort over an unsigned integral key.
@@ -31,8 +30,6 @@ concept RadixKey = std::unsigned_integral<T> &&
  * Sorts `values` in place, skipping digits that are uniform across all keys.
  * Sorting an `Array<T>` may change its allocation, invalidating pointers,
  * references, and iterators to its elements.
- *
- * Use `ThreadPool(1)` to execute synchronously on the calling thread.
  *
  * Requirements:
  * @li `Container` provides mutable `data()` and `size()`.
@@ -52,13 +49,13 @@ void lsd_radix_sort(
     Container& values,
     KeyFn key,
     bool ascending,
-    ThreadPool& pool
+    threading::Pool& pool
 ) {
     static_assert(RadixBits >= 1 && RadixBits <= 16, "Radix width must be between 1 and 16 bits");
     using T = std::remove_pointer_t<decltype(values.data())>;
     using KeyType = std::remove_cvref_t<std::invoke_result_t<KeyFn&, const T&>>;
     static_assert(
-        RadixKey<KeyType>,
+        detail::RadixKey<KeyType>,
         "Radix-sort keys must be unsigned integers up to 64 bits, excluding bool"
     );
     static constexpr std::size_t key_bits = std::numeric_limits<KeyType>::digits;
@@ -169,7 +166,7 @@ template <std::size_t RadixBits = 16, typename Container, typename KeyFn>
 void lsd_radix_sort(
     Container& values,
     KeyFn key,
-    ThreadPool& pool
+    threading::Pool& pool
 ) {
     lsd_radix_sort<RadixBits>(values, key, true, pool);
 }
@@ -182,7 +179,7 @@ void lsd_radix_sort(
     Container& values,
     KeyFn key
 ) {
-    ThreadPool pool(1);
+    threading::Pool pool(1);
     lsd_radix_sort<RadixBits>(values, key, true, pool);
 }
 
